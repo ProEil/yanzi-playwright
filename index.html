@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-HK">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f5e9">
+  <title>晏子出使楚國：我是金牌編劇</title>
+  <link rel="stylesheet" href="style.css?v=1.1.4">
+  <link rel="stylesheet" href="adventure.css?v=1.1.4">
+  <script defer src="data.js"></script>
+  <script defer src="writing.js"></script>
+  <script defer src="core.js"></script>
+  <script defer src="pdf.js"></script>
+  <script defer src="game.js?v=1.1.4"></script>
+</head>
+<body>
+  <a class="skip" href="#screen">跳至遊戲內容</a>
+  <header class="top"><div class="top-inner">
+    <a class="brand" href="#home" id="home-link"><span class="seal" aria-hidden="true">晏</span><span>晏子出使楚國</span></a>
+    <div class="top-actions"><button class="quiet" id="sound" type="button" aria-pressed="false">音效關</button><button class="quiet" id="manage" type="button">進度管理</button></div>
+  </div></header>
+  <div class="shell">
+    <div id="storage" class="notice" role="status" hidden>本機無法儲存進度。關閉頁面前，請在「進度管理」複製備份。</div>
+    <nav id="progress" aria-label="遊戲進度"></nav>
+    <main id="screen" tabindex="-1"></main>
+  </div>
+  <footer>中文科 · 小學六年級 · V1.1.4 <span>登記資料和學習進度儲存在這部裝置</span></footer>
+  <dialog id="modal" aria-labelledby="dialog-title"><div id="modal-content"></div></dialog>
+  <div id="status" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
