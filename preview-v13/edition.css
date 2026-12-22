@@ -313,3 +313,22 @@ body:has(.study) #status{bottom:auto;top:76px;right:auto;left:16px;pointer-event
 
 #screen .journey:has(#live) .standing{animation:none;opacity:1}
 #screen .journey:has(#live) .task{min-width:0;overflow-wrap:anywhere}
+
+.lesson132,.pair132>div{border-left:3px solid #b08a43;background:#fff8e6;padding:10px 14px;margin:9px 0;line-height:1.55;color:#382f21;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}
+.lesson132 em,.cue132{color:#81532c;font-style:normal}
+.cue132 .field{display:grid;grid-template-columns:22px minmax(0,1fr) 22px;align-items:center}
+.cue132 .field span{grid-column:1/-1;grid-row:1}
+.cue132 .field:before,.cue132 .field:after{content:'（';grid-row:2;font-size:23px}
+.cue132 .field:after{content:'）';grid-column:3}
+#screen .cue132 textarea,#screen #f-finalLine,#screen [name^=rev]{min-height:72px;height:auto;line-height:1.45;font-size:18px;padding:8px}
+.switch132{display:flex;gap:10px;align-items:center;min-height:44px}
+.switch132 input{width:22px;height:22px}
+.pair132{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pair132>div{background:#f4e8ca;margin:6px 0;padding:8px}
+.pair132>div+div{background:#e2f1df;border-color:#256453}
+#screen .study select{width:100%;min-height:45px;font-size:18px}
+#screen .judgment strong{white-space:normal;line-height:1.4;font-size:16px}
+#screen .study .lesson132{font-size:17px}
+#screen .study .judgment{height:auto}
+@media(orientation:portrait){.pair132{grid-template-columns:1fr}}
+

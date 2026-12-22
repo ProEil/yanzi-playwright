@@ -11,7 +11,7 @@ window.gameCore = (() => {
   }
   function fresh(random = Math.random) {
     return {
-      studio:13, version:2, page:'register', student:{className:'',name:'',number:''}, prologueLine:0, writingStep:1,
+      schema:2,studio:13, version:2, page:'register', student:{className:'',name:'',number:''}, prologueLine:0, writingStep:1,
       director:[0,3,6].map(n => n + Math.floor(random() * 3)),
       mission:Math.floor(random() * L.scenes.length),
       orders:[0,1,2,3,4,5].map(() => shuffle([0,1,2], random)),
@@ -25,7 +25,16 @@ window.gameCore = (() => {
     return /[\p{L}\p{N}]/u.test(clean) && !/[＿_□]/u.test(clean)
       && !sample.includes(clean) && !/^(請填寫|待填|示例|例子|範例|空白|請輸入|略|無|待定)(?:[：:].*|[。！!])?$/u.test(clean);
   }
-  const migrate=d=>d?.studio===13?d:null;
+  function migrate(d){
+ if(d?.studio!==13||d.schema>2)return null;
+ if(!d.schema){
+  d.schema=2;
+  for(const f of Object.values(d.drafts||{}))if(f.ending)f.oldEnding=f.ending;
+  if(d.advice){d.oldAdvice=d.advice;d.oldDecision=d.decision;d.oldRevision=d.revision;}
+  d.focus132=-1;
+ }
+ return d;
+}
   const classes = ['6A','6B','6C','6D'];
   const cleanName=value=>String(value??'').trim().replace(/\s+/g,' ');
   const validName=n=>/^[\p{L}\p{M} ·．.'’\-]{1,40}$/u.test(n)&&/\p{L}/u.test(n);
@@ -68,7 +77,7 @@ window.gameCore = (() => {
   }
 
   function prompt(draft,student) {
-    return "你是一位香港小學中文科劇本創作指導老師。以下是六年級學生為《晏子出使楚國》自行創作的第四幕劇本。\n\n請閲讀劇本，從以下方面檢視學生的作品：\n\n- 人物對白是否符合楚王及晏子的性格。\n- 晏子的反擊是否合理、有説服力。\n- 舞台提示是否能表現人物的動作、神態或語氣。\n- 故事結局是否能回應開端及反擊內容。\n\n請選出作品中一項具體的優點，再指出一項最值得改善的地方，並以引導問題或簡短提示幫助學生自行修改。\n\n不要代替學生重寫對白或整份劇本，不要直接提供完整的修改答案。\n\n如學生運用了「既然……，……。」等句式，可以檢視其運用是否恰當，但不要因學生沒有使用指定句式而扣分。\n\n請使用香港小學生容易理解的繁體中文，回覆控制在100字左右。\n\n【學生劇本】\n\n"+privateDraft(draft,student);
+    return "你是一位香港小學六年級中文科老師，正在指導學生修訂《晏子出使楚國》第四幕劇本。\n\n你的任務不是評分，也不是代替學生寫作，而是教導學生如何改善自己的劇本。\n\n請從以下方面檢視作品：\n\n1. 人物對白是否符合人物性格。\n2. 舞台提示與人物對白是否正確區分。\n3. 舞台提示是否恰當。\n4. 晏子的反擊是否合理、有説服力。\n5. 故事結局是否前後連貫。\n\n請只選出一項最值得改善的地方，按照以下格式回覆。\n\n【做得好的地方】\n\n指出作品中一項具體的優點。\n\n【建議修改的位置】\n\n從以下類別選擇最合適的一項：\n\n楚王的刁難對白／晏子的舞台提示／晏子的反擊對白／楚王的反應／楚王最後的對白／故事結局／其他\n\n【找出原句】\n\n準確引用學生作品中需要改善的一句對白或一項舞台提示，不要改寫原句。\n\n【為甚麼要改】\n\n用小六學生容易理解的文字，説明原句有甚麼不足。\n\n【可以怎樣改】\n\n提供一至兩項具體的修改方向，清楚説明學生可以加入、刪去、調整或補充甚麼內容。\n\n【修改錦囊】\n\n按需要提供相關詞語、不完整句式，或使用另一個情境示範修改技巧，讓學生能自行修訂。\n\n請勿直接提供學生原句的完整修改答案，也不要重寫整份劇本。\n\n如果原稿已經合理，可以提出一項令作品更生動或更有説服力的延伸建議，毋須刻意挑錯。\n\n鼓勵學生運用「既然……，……。」等已學句式，但不強制使用。\n\n請使用香港繁體中文及適合小六學生程度的用語。\n\n回覆約150至200字，避免空泛或艱深的評語。\n\n請保留以上六個標題，方便學生整理建議。\n\n【學生劇本】\n\n"+privateDraft(draft,student);
   }
   function revisedParts(text) {
     const lines = revisionLines(text.replace(/^第四幕　/,'第四幕：').replace(/^登場人物：/m,'人物：')).filter(Boolean);
