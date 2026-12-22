@@ -332,3 +332,10 @@ body:has(.study) #status{bottom:auto;top:76px;right:auto;left:16px;pointer-event
 #screen .study .judgment{height:auto}
 @media(orientation:portrait){.pair132{grid-template-columns:1fr}}
 
+
+.awards133{display:flex;justify-content:center;text-align:center;gap:4%;margin:14px auto}
+.awards133>div{display:grid;justify-items:center;gap:4px;flex:1;max-width:190px;color:#553e20}
+.awards133 img{width:min(100%,145px);filter:drop-shadow(0 3px 6px #b88a4655)}
+.playbill-awards .awards133 img{width:76px}
+.extra133{display:grid;gap:7px;margin:10px auto;text-align:center}
+#duel{line-height:1.65}
