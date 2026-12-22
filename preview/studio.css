@@ -14,9 +14,9 @@ body{background:#f4e7ce;color:#49331e}
 .journey .scene{position:relative;isolation:isolate;min-height:480px;background:var(--scene,var(--landscape,url(assets/chu-palace.jpg))) center/cover;display:flex;align-items:flex-end;padding:clamp(14px,2vw,32px);border:0;border-radius:0;overflow:visible}
 .scene-5{--scene:url(assets/chu-palace.jpg)}
 .journey .standing{height:min(76%,660px);bottom:14%;filter:drop-shadow(2px 3px 8px #24160d80)}
-.journey .speech,.story .speech{padding:16px 18px 6px;background:#fff3d9;border:18px solid transparent;border-image:url(assets/dialogue.png) 37 49 38 50 fill / 26px;border-radius:14px;box-shadow:0 5px 22px #28180855}
+
 .journey .speech{width:100%;position:relative;margin:0}
-.journey .speech b,.story .speaker{position:absolute;top:-45px;left:6px;background:url(assets/nameplate.png) center/contain no-repeat;color:#ffe5a6;width:146px;line-height:49px;text-align:center;font-size:19px;text-indent:13px;padding:0;border:0;clip-path:polygon(0 33%,19% 0,38% 13%,93% 13%,100% 50%,93% 90%,30% 90%,16% 99%,0 70%)}
+
 .speech small{display:block;color:#755636}
 .journey .speech p{font-size:clamp(19px,1.85vw,28px);line-height:1.6;margin:5px 0;color:#49331e}
 .task,.panel{background:radial-gradient(ellipse at top,#fffaf0,#f3e4c5)}

@@ -74,27 +74,53 @@
         ['我是小編劇','寫作、修訂並製作成果卡。','筆']
       ].map(([heading,desc,seal],i) => `<article class="with-icon"><img class="path-icon" alt="" src="assets/badge-${medals[i]}.png"><div><h2>${heading}</h2><p class="muted">${desc}</p></div></article>`).join('')}</section>`;
   }
-  function studentLabel() {
-    const data = C.normalizeStudent(state.student);
-    return [data.className,data.name,data.number].filter(Boolean).join(' ');
+  const team=()=>state?.student?.mode==='group';
+  function studentLabel(){
+    const d=C.normalizeStudent(state.student);
+    if(team())return [d.className,d.group,d.members.join('、')].filter(Boolean).join('　');
+    return [d.className,d.name,d.number].filter(Boolean).join(' ');
   }
-  function register() {
-    const {className,name,number} = state.student;
-    return panel(title('使者登記','準備出發',state.resume ? '完成登記後，你可以接着上次的任務繼續。' : '填寫使者名冊，成果卡會自動帶入你的資料。')+
-      `<form id="registration" novalidate><fieldset><legend>班別</legend><div class="class-cards">${C.classes.map(cls =>
-        `<label><input type="radio" name="className" value="${cls}" ${cls===className?'checked':''} required><span>${cls}</span></label>`).join('')}</div></fieldset>
-        <div class="form-grid">${field('name','姓名',name,'',false,'required maxlength="40" autocomplete="off"')+
-        field('number','學號',number,'輸入 1 至 99，例如 1 會顯示為 01。',false,'type="number" inputmode="numeric" min="1" max="99" step="1" required autocomplete="off"')}</div>
-        <p class="identity-preview"><strong>名冊預覽</strong> <output id="student-preview">${escape(studentLabel()) || '選擇班別後填寫姓名和學號'}</output></p>
-        <p class="error" id="form-error" role="alert"></p><button type="submit">確認身分・展開任務</button></form>`, 'registration');
+  const groupNames=Array.from({length:10},(_,i)=>'第'+(i+1)+'組');
+  function groupForm(d){
+    const custom=d.custom||!!d.group&&!groupNames.includes(d.group);
+    return '<label class="field"><span>組別</span><select name="groupChoice" id="groupChoice"><option value="">選擇組別</option>'+
+      groupNames.map(g=>'<option '+(!custom&&d.group===g?'selected':'')+'>'+g+'</option>').join('')+
+      '<option value="other" '+(custom?'selected':'')+'>其他組別（自行輸入）</option></select></label>'+
+      (custom?field('group','自訂組別',d.group,'',false,'maxlength="50"'):'')+
+      '<h3>組員姓名</h3><small>至少兩位。未填寫的欄位不會列入作品。</small><div class="members">'+
+      d.members.map((n,i)=>'<div><input name="member'+i+'" aria-label="組員 '+(i+1)+'" placeholder="組員 '+(i+1)+'" maxlength="40" autocomplete="off" value="'+escape(n)+'">'+
+      '<button type="button" class="quiet" data-remove="'+i+'" aria-label="移除組員 '+(i+1)+'" '+(d.members.length<=2?'disabled':'')+'>−</button></div>').join('')+'</div>'+
+      btn('＋ 新增組員','add-member','quiet');
   }
-  function prologue() {
-    return `<section class="story palace-qi">${title('序章','齊王的委託')}
-      <div class="standing character-0" role="img" aria-label="齊王"></div>
-      <div class="speech"><span class="speaker">齊王</span>
-      <div class="speech-copy">${speeches.map(line=>'<p>'+line+'</p>').join('')}</div>
-      <div class="speech-controls">${btn('接受委託','director')}</div></div></section>`;
+  function register(){
+    const d=state.student;
+    const modes=[['individual','個人挑戰','獨立思考，自行創作第四幕。','bamboo'],['group','小組挑戰','集思廣益，合力創作第四幕。','scroll']];
+    const cards='<div class="modes">'+modes.map(([id,label,desc,img])=>'<button type="button" class="quiet" data-mode="'+id+'" aria-pressed="'+(d.mode===id)+'"><img src="assets/icon-'+img+'.png" alt=""><span><strong>'+label+'</strong>'+desc+'</span></button>').join('')+'</div>';
+    return panel(title('使者登記','準備出發',team()?'共用一部 iPad，一起討論，由一位組員操作。':'選擇挑戰方式，填寫名冊。')+
+      (state.resume?'':cards)+(d.mode?'<form id="registration" novalidate><fieldset><legend>班別</legend><div class="class-cards">'+C.classes.map(cls=>
+        '<label><input type="radio" name="className" value="'+cls+'" '+(cls===d.className?'checked':'')+'><span>'+cls+'</span></label>').join('')+'</div></fieldset>'+
+        (team()?groupForm(d):'<div class="form-grid">'+field('name','姓名',d.name,'',false,'required maxlength="40" autocomplete="off"')+
+        field('number','學號',d.number,'輸入 1 至 99，例如 1 會顯示為 01。',false,'type="number" inputmode="numeric" min="1" max="99" step="1" required autocomplete="off"')+'</div>')+
+        '<p class="identity-preview"><strong>名冊預覽</strong> <output id="student-preview">'+escape(studentLabel())+'</output></p>'+
+        '<p class="error" id="form-error" role="alert"></p><button type="submit">確認身分・展開任務</button></form>':''),'registration');
   }
+  function speech(who,lines,stage='',controls=''){
+    return '<div class="speech" data-who="'+escape(who)+'"><b>'+escape(who)+'</b><i></i><i></i><i></i><i></i>'+
+      (stage?'<small id="stage">'+escape(stage)+'</small>':'')+lines.map(text=>'<p>'+escape(text)+'</p>').join('')+controls+'</div>';
+  }
+  function prologue(){
+    return '<section class="story palace-qi">'+title('序章','齊王的委託')+
+      '<div class="standing character-0" role="img" aria-label="齊王"></div>'+
+      speech('齊王',speeches,'','<div class="speech-controls">'+btn('接受委託','director')+'</div>')+'</section>';
+  }
+  function signature(){
+    const d=state.student;
+    return ['學習模式：小組挑戰','班別：'+d.className,'組別：'+d.group,'組員：'+d.members.join('、'),'完成狀態：已完成全部學習活動'].join('\n');
+  }
+  function appendix(){
+    return ['劇本初稿',state.draft,'AI 建議',state.advice,'小組採納決定及原因',state.decision].join('\n\n');
+  }
+
   function quiz(isDirector) {
     const index = isDirector ? state.first : state.second;
     const slot = isDirector ? index : index + 3;
@@ -126,7 +152,7 @@
       question:isDirector?question.context+'（教學仿作）':scene.title+' · 虛構延伸情境',body:content});
   }
   function reward(n) {
-    return panel(title(n === 0 ? '第一關完成' : '第二關完成','獲得「'+L.badges[n]+'」') +
+    return panel(title(n === 0 ? '第一關完成' : '第二關完成',(team()?escape(state.student.group)+'共同':'')+'獲得「'+L.badges[n]+'」') +
       collection(n) + '<p>'+(n === 0 ? '你能根據對白和處境，找出合適的舞台提示。' : '你用三個推理步驟，找到既機智又有禮的回應。')+'</p>' +
       row(btn(n === 0 ? '進入第二關' : '進入第三關',n === 0 ? 'mission' : 'choose')), 'reward');
   }
@@ -144,7 +170,7 @@
     return `<div class="journey">
       <section class="scene ${bg}">
         ${actor?'<div class="standing character-'+actor+'" aria-hidden="true"></div>':''}
-        <div class="speech" data-who="${escape(name)}"><b>${escape(name)}</b><small id="stage">${escape(stage)}</small><p id="king">${escape(line)}</p></div>
+        ${speech(name,[line],stage)}
       </section>
       <section class="task"><div class="eyebrow">${label}</div><h1 id="heading">${heading}</h1>
         <p id="question">${escape(question)}</p><div id="choices">${body}</div>
@@ -218,7 +244,7 @@ advance('確認情境','begin-writing','reward2')});
       }else question='先交代地點和刁難，再想想楚王的用意。';
     }else if(step===2){
       stage='楚王的用意';line=d.intent;
-      question=s?'假如你是晏子，你會如何化解刁難？':'試試反問、類比或換位思考。';
+      question=team()?'一起討論，選出你們的反擊策略。':s?'選擇你的反擊策略。':'試試反問、類比或換位思考。';
       if(s)body=s.routes.map((o,i)=>card(o.id,o.explanation,d.route===o.id,icons[i],o.label)).join('');
     }else{
       heading=end?chapters[4]:yan?'晏子的反擊':'楚王的刁難';
@@ -323,14 +349,14 @@ advance('確認情境','begin-writing','reward2')});
   }
   function ai(){
     const step=stageNo(),parts=C.revisedParts(state.revision)||C.revisedParts(state.draft)||[];
-    const guide=['把指令貼到 Gemini，帶回一項能讓劇本更好的建議。','這項建議適合你的故事嗎？由你決定取捨。',state.verdict==='不採納'?'你可以保留原稿。讀一遍，看看演員能否照着演出。':'點選段落旁的筆，修改你想採納的部分。'][step-1];
+    const guide=team()?['一起閱讀 Gemini 的回覆，記下一項改善建議。','你們認同 AI 的建議嗎？一起決定取捨。',state.verdict==='不採納'?'你們可以保留原稿。請一起讀一遍。':'合力修改你們的劇本。點選段落旁的筆即可修改。'][step-1]:['把指令貼到 Gemini，帶回一項能讓劇本更好的建議。','這項建議適合你的故事嗎？由你決定取捨。',state.verdict==='不採納'?'你可以保留原稿。讀一遍，看看演員能否照着演出。':'點選段落旁的筆，修改你想採納的部分。'][step-1];
     const nav=steps.map((t,i)=>'<button data-step="'+(i+1)+'" '+(i+1>step?'disabled':i+1===step?'aria-current="step"':'')+'><span>'+(i+1<step?'✓':i+1)+'</span>'+t+'</button>').join('');
-    const left='<section class="scene palace-qi"><div class="bookplate"><small>第四幕</small><strong>'+escape(parts[0])+'</strong><span>'+escape(parts[1])+'　·　'+escape(parts[2])+'</span></div><div aria-hidden="true" class="standing character-2 confident"></div><div class="speech" data-who="晏子"><b>晏子</b><p>'+guide+'</p></div></section>';
+    const left='<section class="scene palace-qi"><div class="bookplate"><small>第四幕</small><strong>'+escape(parts[0])+'</strong><span>'+escape(parts[1])+'　·　'+escape(parts[2])+'</span></div><div aria-hidden="true" class="standing character-2 confident"></div>'+speech('晏子',[guide])+'</section>';
     let body='',main='';
     if(step===1){
       body='<div class="send">'+btn('複製 AI 指令','prompt')+'<a class="button quiet" href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer">前往 Gemini ↗</a></div>'+
         '<details><summary>查看完整 AI 指令</summary>'+pre(C.prompt(state.draft,state.student))+'</details>'+
-        '<p class="privacy">送出前，請核對指令中沒有姓名、班別、學號或其他個人資料。</p>'+
+        '<p class="privacy">送出前，請核對指令中沒有'+(team()?'任何組員姓名、組別、':'姓名、')+'班別、學號或其他個人資料。</p>'+
         field('advice','Gemini 建議我怎樣改？',state.advice,'貼上或簡記一項實際改善建議即可。');
       main=btn('判斷這項建議　›','study-next');
     }else{
@@ -382,6 +408,7 @@ advance('確認情境','begin-writing','reward2')});
     return { name, place, cast, body:C.finalScriptBody(state.revision) };
   }
   function record() {
+    if(team())return [C.name,'金牌編劇',signature(),state.badges.join('、'),'最終劇本',state.revision,appendix()].join('\n\n');
     return `《${C.name}》\n金牌編劇\n使者：${studentLabel()}\n徽章：${state.badges.join('、')}\n\n`+
       state.revision;
   }
@@ -392,12 +419,12 @@ advance('確認情境','begin-writing','reward2')});
       return spoken ? `<div class="script-turn"><strong class="${spoken[1]==='晏子'?'envoy':''}">${escape(spoken[1])}</strong><p>${escape(spoken[2])}</p></div>`
         : `<p class="script-direction">${escape(block)}</p>`;
     }).join('');
-    return panel('<div class="no-print">'+collection(2)+`${title('三枚徽章已集齊','金牌編劇成果卡','已完成 AI 修訂及全部學習活動，獲得「AI 小編劇」。長劇本會自動分頁。')}
+    return panel('<div class="no-print">'+collection(2)+`${title('三枚徽章已集齊',(team()?'恭喜'+escape(state.student.group)+'！你們成為金牌編劇！':'金牌編劇成果卡'),'已完成 AI 修訂及全部學習活動，獲得「AI 小編劇」。長劇本會自動分頁。')}
       ${row(btn('下載 Padlet 圖片','png'),btn('下載 A4 PDF','pdf','quiet'))}
       <details class="secondary-exports"><summary>更多劇本選項</summary>${row(btn('下載創作紀錄（含 AI 建議）','download-log','quiet'),btn('複製劇本','copy-record','quiet'),btn('下載劇本文字檔','download-record','quiet'),btn(compare ? '收起劇本比較' : '比較初稿與終稿','compare','quiet'))}</details></div>
       <article id="result-card" class="playbill">
       <header class="playbill-cover"><p>${C.name}</p><h2>第四幕　${escape(result.name)}</h2></header>
-      <dl class="playbill-meta"><div><dt>使者</dt><dd>${escape(studentLabel())}</dd></div><div><dt>地點</dt><dd>${escape(result.place)}</dd></div><div><dt>登場人物</dt><dd>${escape(result.cast)}</dd></div></dl>
+      <dl class="playbill-meta"><div><dt>${team()?'共同創作':'使者'}</dt><dd style="white-space:pre-wrap;overflow-wrap:anywhere">${escape(team()?signature():studentLabel())}</dd></div><div><dt>地點</dt><dd>${escape(result.place)}</dd></div><div><dt>登場人物</dt><dd>${escape(result.cast)}</dd></div></dl>
       <section class="playbill-script" aria-label="劇本正文">${scriptBlocks}</section>
       <div class="playbill-awards">${badges(state.badges)}</div></article>
       ${compare ? '<section id="comparison" class="no-print" tabindex="-1"><h2>劇本比較</h2><div class="compare"><div><h3>初稿</h3>'+pre(state.draft)+'</div><div><h3>終稿</h3>'+pre(state.revision)+'</div></div></section>' : ''}`, 'wide');
@@ -482,10 +509,11 @@ advance('確認情境','begin-writing','reward2')});
     const sections = [
       [C.name,31,'#e6c588',true,14],
       ['第四幕　'+card.name,60,'#fff8e9',true,60],
-      ['使者：'+owner,34,'#245044',true,7],
+      [team()?signature()+'\n最終劇本':'使者：'+owner,34,'#245044',true,7],
       ['地點：'+card.place+'　登場人物：'+card.cast,34,'#413b31',false,42],
       [card.body,41,'#282c25',false,0]
     ];
+    if(team())sections.push(['\n'+appendix(),34,'#413b31',false,0]);
     const pages=[[]];
     let y=95;
     for(const [text,size,color,bold,gap] of sections){
@@ -586,13 +614,15 @@ advance('確認情境','begin-writing','reward2')});
     confirmAction = action;
     const label = {restart:'重新開始？','change-student':'更換學生？',clear:'清除本機學習紀錄？'}[action];
     openDialog(step === 1 ? label : '再次確認',
-      '<p>'+ (step === 1 ? '現有進度、劇本和徽章會從本機移除。' : '確定移除本機紀錄？此操作完成後無法復原。')+'</p>'+
-      row(btn(step === 1 ? '繼續確認' : '確定移除',step === 1 ? 'confirm-1' : 'confirm-2','danger')));
+      '<p>'+ (step === 1 ? '重新開始或切換模式會移除目前的名冊、進度、劇本和徽章。可先複製備份，貼到私人備忘錄儲存。' : '確定移除本機紀錄？此操作完成後無法復原。')+'</p>'+
+      row(step===1?btn('先複製進度備份','backup','quiet'):'',btn(step === 1 ? '繼續確認' : '確定移除',step === 1 ? 'confirm-1' : 'confirm-2','danger')));
   }
   const actions = {
-    start() { if (!state) { state = C.fresh(); state.sound = soundPreference; } navigate('register'); },
+    start() { if (!state) { state = C.fresh(); state.student.mode=null; state.sound = soundPreference; } navigate('register'); },
+    'add-member'(){state.student.members.push('');save();render();},
     register() {
       if (!C.studentReady(state.student)) {
+        if(team()){ $('form-error').textContent='請選擇班別、填寫組別和至少兩位組員的姓名。姓名不可含數字。';return; }
         $('form-error').textContent = '請選擇班別，填寫姓名及 1 至 99 的整數學號。';
         const {className,name,number} = C.normalizeStudent(state.student);
         if (!className) screen.querySelector('[name=className]').focus();
@@ -641,7 +671,7 @@ advance('確認情境','begin-writing','reward2')});
     },
 
     'download-log'(){
-      const blob=new Blob(['\ufeff',record(),'\n\n初稿\n',state.draft,'\n\nAI 建議\n',state.advice,'\n\n採納決定及原因\n',state.decision,state.previousDecision?'\n\n舊版取捨紀錄\n'+state.previousDecision:''],{type:'text/plain;charset=utf-8'});
+      const blob=new Blob(team()?['\ufeff',record()]:['\ufeff',record(),'\n\n初稿\n',state.draft,'\n\nAI 建議\n',state.advice,'\n\n採納決定及原因\n',state.decision,state.previousDecision?'\n\n舊版取捨紀錄\n'+state.previousDecision:''],{type:'text/plain;charset=utf-8'});
       const link=URL.createObjectURL(blob);download(link,C.fileName(state.student)+'_創作紀錄.txt');setTimeout(()=>URL.revokeObjectURL(link),30000);
     },
 
@@ -757,6 +787,17 @@ advance('確認情境','begin-writing','reward2')});
   document.addEventListener('click', e => {
     const target = e.target.closest('button');
     if (!target) return;
+    if(state?.page==='register'&&!state.resume){
+      const d=state.student,{mode,remove}=target.dataset;
+      if(mode){
+        if(mode===d.mode)return;
+        if((d.name||d.number||d.group||d.members?.some(Boolean))&&!confirm('切換模式會清空已填的名冊，只保留班別。確定切換？'))return;
+        state.student={mode,className:d.className,...(mode==='group'?{group:'',members:Array(4).fill('')}:{name:'',number:''})};
+        save();render();return;
+      }
+      if(remove!==undefined&&d.members.length>2){d.members.splice(+remove,1);save();render();return;}
+    }
+
     if(state?.page==='ai'){
       const {step,editline,verdict,reason,undo}=target.dataset;
       if(step)return switchStudy(+step);
@@ -814,7 +855,11 @@ advance('確認情境','begin-writing','reward2')});
     if (!state || !e.target.name) return;
     const {name,value} = e.target;
     if (state.page === 'register') {
-      state.student[name] = value;
+      const d=state.student;
+      if(name.startsWith('member'))d.members[+name.slice(6)]=value;
+      else if(name==='groupChoice'){d.custom=value==='other';d.group=d.custom?'':value;save();render();return;}
+      else d[name]=value;
+
       $('student-preview').textContent = studentLabel() || '選擇班別後填寫姓名和學號';
     } else if (state.page === 'write') {
       edit(name,value);

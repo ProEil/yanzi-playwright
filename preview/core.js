@@ -28,6 +28,7 @@ window.gameCore = (() => {
   function migrate(input) {
     const d=legacy(input);
     if(d && typeof d==='object'){
+      if(d.student&&d.student.mode===undefined)d.student.mode='individual';
       d.reflect??={};
       if(d.page==='reflect')d.page='ai';
       if(d.resume==='reflect')d.resume='ai';
@@ -63,31 +64,46 @@ window.gameCore = (() => {
   }
 
   const classes = ['6A','6B','6C','6D'];
+  const cleanName=value=>String(value??'').trim().replace(/\s+/g,' ');
+  const validName=n=>/^[\p{L}\p{M} ·．.'’\-]{1,40}$/u.test(n)&&/\p{L}/u.test(n);
   function normalizeStudent(student) {
-    const number = String(student.number).trim();
-    return {
-      className: classes.includes(student.className) ? student.className : '',
-      name:String(student.name).trim().replace(/\s+/g,' '),
-      number:/^\d{1,2}$/.test(number) && Number(number)>0 ? number.padStart(2,'0') : ''
-    };
+    const className=classes.includes(student.className)?student.className:'';
+    if(student.mode==='group'){
+      return {mode:'group',className,group:cleanName(student.group),
+        members:(student.members||[]).map(cleanName).filter(Boolean)};
+    }
+    const number=String(student.number??'').trim();
+    return {mode:'individual',className,name:cleanName(student.name),
+      number:/^\d{1,2}$/.test(number)&&Number(number)>0?number.padStart(2,'0'):''};
   }
   function studentReady(student) {
-    const data = normalizeStudent(student);
-    return !!(data.className && data.number && /^[\p{L}\p{M} ·．.'’\-]{1,40}$/u.test(data.name) && /\p{L}/u.test(data.name));
+    const d=normalizeStudent(student);
+    if(!d.className||student.mode===null)return false;
+    return d.mode==='group'?!!(d.group&&d.group.length<=50&&d.members.length>=2&&d.members.every(validName)):!!(d.number&&validName(d.name));
   }
   function fileName(student) {
-    const data = normalizeStudent(student);
-    return [data.className,data.name,data.number,'晏子出使楚國'].join('_');
+    const d=normalizeStudent(student);
+    const who=d.mode==='group'?[d.group.replace(/[<>:"/\\|?*\x00-\x1f]+/g,'-').replace(/[. ]+$/,'')||'小組']:[d.name,d.number];
+    return [d.className,...who,'晏子出使楚國'].join('_');
   }
-  function privateDraft(draft, student) {
-    if (!student) return draft;
-    const data = normalizeStudent(student);
-    let result=draft.replace(/((?:姓名|班別|學號)[ \t]*[：:][ \t]*)[\p{L}\p{N}·.-]+/gu,'$1〔已隱去〕');
-    if(data.name) result=result.split(data.name).join('〔姓名已隱去〕');
-    if(data.className) result=result.replace(new RegExp(data.className,'gi'),'〔班別已隱去〕');
-    return result.replace(/(〔班別已隱去〕\s+〔姓名已隱去〕\s+)\d{1,2}(?!\d)/g,'$1〔學號已隱去〕');
+  function privateDraft(draft,student){
+    if(!student)return draft;
+    const d=normalizeStudent(student);
+    let text=draft;
+    const names=[...(d.members||[d.name]),d.group].filter(Boolean).sort((a,b)=>b.length-a.length);
+    for(const name of names){
+      if(name===d.group&&/^\d+$/.test(name))continue;
+      const literal=name.replace(/[.*+?^{}$()|[\]\\]/g,'\\$&').replace(/ +/g,'[ \\t]+');
+      const bounded=name.length<2||/^[0-9]+$/.test(name)||['楚王','齊王','晏子','侍從'].includes(name);
+      const pattern=bounded?'(^|[^\\p{L}\\p{N}])'+literal+'(?![\\p{L}\\p{N}：:])':literal;
+      const mask=name===d.group?'〔組別已隱去〕':'〔姓名已隱去〕';
+      text=text.replace(new RegExp(pattern,'giu'),bounded?'$1'+mask:mask);
+    }
+    if(d.className)text=text.replace(new RegExp(d.className,'gi'),'〔班別已隱去〕');
+    return text.replace(/((?:姓名|班別|學號|組別|組員)[ \t]*[：:][ \t]*)[\p{L}\p{N}·.-]+/gu,'$1〔已隱去〕')
+      .replace(/(〔班別已隱去〕\s+〔姓名已隱去〕\s+)\d{1,2}(?!\d)/g,'$1〔學號已隱去〕');
+  }
 
-  }
   function prompt(draft,student) {
     return "你是一位香港小學中文科的劇本創作小助手。\n\n以下是我創作的《晏子出使楚國》第四幕。\n\n請用簡短、容易明白的文字：\n\n1. 指出劇本的一個優點。\n2. 提出一項最值得改善的地方，並説明我可以怎樣修改。\n\n請留意人物對白、舞台提示、晏子的反擊及故事情節是否合理。\n\n請使用香港繁體中文，回答不多於約100字。\n\n不要重寫整篇劇本，讓我自己思考及修改。\n\n以下是我的劇本：\n\n"+privateDraft(draft,student);
   }
@@ -131,7 +147,7 @@ window.gameCore = (() => {
     if (data?.version !== 2 || index < 0 || !data.student) return false;
     const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
     const array = (value, length) => Array.isArray(value) && value.length === length;
-    return ['className','name','number'].every(key => typeof data.student[key] === 'string')
+    return (data.student.mode==='group'?typeof data.student.className==='string'&&typeof data.student.group==='string'&&Array.isArray(data.student.members)&&data.student.members.every(n=>typeof n==='string'):['className','name','number'].every(key => typeof data.student[key] === 'string'))
       && (index === 0 || studentReady(data.student))
       && integer(data.prologueLine,0,2) && integer(data.writingStep,1,4)
       && (!data.resume || (pages.includes(data.resume) && data.resume !== 'register'))
