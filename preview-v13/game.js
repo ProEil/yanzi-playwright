@@ -1,0 +1,901 @@
+(() => {
+  'use strict';
+  const L = window.lesson, C = window.gameCore, W = window.writingChoices;
+  const KEY = 'yanzi-gold-preview-v13';
+  const $ = id => document.getElementById(id);
+  const screen = $('screen'), modal = $('modal'), dialog = $('modal-content');
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, ch =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
+  const btn = (label, action, style = '') => `<button type="button" class="${style}" data-action="${action}">${label}</button>`;
+  const row = (...items) => `<div class="actions no-print">${items.join('')}</div>`;
+  const controls = (...items) => `<div class="actions no-print task-controls">${items.join('')}</div>`;
+  const art = n => `<span class="scene-art scene-${n}" aria-hidden="true"></span>`;
+  const title = (label, heading, desc = '') => `<header class="section-head"><p class="eyebrow">${label}</p><h1>${heading}</h1>${desc ? '<p class="muted">'+desc+'</p>' : ''}</header>`;
+  const pre = text => `<pre class="script">${escape(text)}</pre>`;
+  const panel = (html, extra = '') => `<section class="panel ${extra}">${html}</section>`;
+  const badges = names => `<div class="badge-row">${names.map(n => '<span class="badge badge-'+L.badges.indexOf(n)+'">'+n+'</span>').join('')}</div>`;
+  const badge = n => { if (!state.badges.includes(L.badges[n])) state.badges.push(L.badges[n]); };
+  const levels = ['使者登記','序章','第一關','第二關','第三關','Gemini 修訂','成果輸出'];
+  const pageLevel = {register:0,prologue:1,director:2,reward1:2,mission:3,reward2:3,choose:4,write:4,preview:4,ai:5,output:6};
+  const chapters=['選擇故事情境','看穿楚王的用意','構思反擊策略','編寫人物對白','安排故事結局','我的劇本誕生了'];
+
+  const speeches = [
+    '晏子憑着過人的智慧，三次成功化解楚國的刁難，維護了齊國的尊嚴。',
+    '假如楚王再次刁難晏子，他又會怎樣應對呢？',
+    '本王現委託你成為小編劇，為晏子創作全新的第四幕！'
+  ];
+  const choices = [0,1,2,3,5];
+  let state = null, atHome = true, toastTimer, audio, confirmAction, imageUrls = [];
+  let exportSerial = 0;
+  let lastChoice = -1, feedback = '', compare = false, soundPreference = false;
+  try {
+    const data = C.migrate(JSON.parse(localStorage.getItem(KEY)));
+    if (C.validSave(data)) state = data;
+  } catch { $('storage').hidden = false; }
+  function save() {
+    try {
+      if (state) localStorage.setItem(KEY, JSON.stringify(state));
+      else localStorage.removeItem(KEY);
+      $('storage').hidden = true;
+    } catch { $('storage').hidden = false; }
+  }
+  function notify(message) {
+    clearTimeout(toastTimer);
+    $('status').textContent = message;
+    toastTimer = setTimeout(() => { $('status').textContent = ''; }, 4000);
+  }
+  function sound() {
+    if (!(state?.sound ?? soundPreference)) return;
+    try {
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      audio ??= new Audio();
+      audio.resume().catch(() => {});
+      const wave = audio.createOscillator(), gain = audio.createGain();
+      wave.type = 'sine'; wave.frequency.value = 660;
+      gain.gain.setValueAtTime(.08, audio.currentTime);
+      gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime + .22);
+      wave.connect(gain).connect(audio.destination);
+      wave.start(); wave.stop(audio.currentTime + .24);
+    } catch { /* Audio is optional. */ }
+  }
+  function navigate(page) {
+    atHome = false; state.page = page; lastChoice = -1; feedback = ''; save(); render(true);
+  }
+  function home() {
+    return `<section class="hero"><div class="hero-copy">
+      <p class="eyebrow">第四幕創作任務</p><h1>晏子出使楚國<span>我是金牌編劇</span></h1>
+      <p>楚王再次刁難晏子，他會怎樣應對？從舞台提示到機智對白，親手寫出屬於你的第四幕。</p>
+      <small>約 20 分鐘（不設時限） · 三個關卡</small>${state?.page==='ai'?'<p>已完成劇本初稿，AI 修訂尚未完成。</p>':state?.page==='output'?'<p>已完成 AI 修訂及全部學習活動。</p>':''}
+      ${row(state ? btn('繼續上次進度','continue') : btn('開始遊戲','start'), state ? btn('重新開始','restart','quiet') : '')}
+      </div></section>
+      <section class="home-path" aria-label="三個關卡">${[
+        ['我是小導演','選出最合適的舞台提示。','導'],
+        ['我是小晏子','看穿楚王的用意，找出回應。','智'],
+        ['我是小編劇','寫作、修訂並製作成果卡。','筆']
+      ].map(([heading,desc,seal],i) => `<article class="with-icon"><img class="path-icon" alt="" src="assets/badge-${medals[i]}.png"><div><h2>${heading}</h2><p class="muted">${desc}</p></div></article>`).join('')}</section>`;
+  }
+  const team=()=>state?.student?.mode==='group';
+  function studentLabel(){
+    const d=C.normalizeStudent(state.student);
+    if(team())return [d.className,d.group,d.members.join('、')].filter(Boolean).join('　');
+    return [d.className,d.name,d.number].filter(Boolean).join(' ');
+  }
+  const groupNames=Array.from({length:10},(_,i)=>'第'+(i+1)+'組');
+  function groupForm(d){
+    const custom=d.custom||!!d.group&&!groupNames.includes(d.group);
+    return '<label class="field"><span>組別</span><select name="groupChoice" id="groupChoice"><option value="">選擇組別</option>'+
+      groupNames.map(g=>'<option '+(!custom&&d.group===g?'selected':'')+'>'+g+'</option>').join('')+
+      '<option value="other" '+(custom?'selected':'')+'>其他組別（自行輸入）</option></select></label>'+
+      (custom?field('group','自訂組別',d.group,'',false,'maxlength="50"'):'')+
+      '<h3>組員姓名</h3><small>至少兩位。未填寫的欄位不會列入作品。</small><div class="members">'+
+      d.members.map((n,i)=>'<div><input name="member'+i+'" aria-label="組員 '+(i+1)+'" placeholder="組員 '+(i+1)+'" maxlength="40" autocomplete="off" value="'+escape(n)+'">'+
+      '<button type="button" class="quiet" data-remove="'+i+'" aria-label="移除組員 '+(i+1)+'" '+(d.members.length<=2?'disabled':'')+'>−</button></div>').join('')+'</div>'+
+      btn('＋ 新增組員','add-member','quiet');
+  }
+  function register(){
+    const d=state.student;
+    const modes=[['individual','個人挑戰','獨立思考，自行創作第四幕。','bamboo'],['group','小組挑戰','集思廣益，合力創作第四幕。','scroll']];
+    const cards='<div class="modes">'+modes.map(([id,label,desc,img])=>'<button type="button" class="quiet" data-mode="'+id+'" aria-pressed="'+(d.mode===id)+'"><img src="assets/icon-'+img+'.png" alt=""><span><strong>'+label+'</strong>'+desc+'</span></button>').join('')+'</div>';
+    return panel(title('使者登記','準備出發',team()?'共用一部 iPad，一起討論，由一位組員操作。':'選擇挑戰方式，填寫名冊。')+
+      (state.resume?'':cards)+(d.mode?'<form id="registration" novalidate><fieldset><legend>班別</legend><div class="class-cards">'+C.classes.map(cls=>
+        '<label><input type="radio" name="className" value="'+cls+'" '+(cls===d.className?'checked':'')+'><span>'+cls+'</span></label>').join('')+'</div></fieldset>'+
+        (team()?groupForm(d):'<div class="form-grid">'+field('name','姓名',d.name,'',false,'required maxlength="40" autocomplete="off"')+
+        field('number','學號',d.number,'輸入 1 至 99，例如 1 會顯示為 01。',false,'type="number" inputmode="numeric" min="1" max="99" step="1" required autocomplete="off"')+'</div>')+
+        '<p class="identity-preview"><strong>名冊預覽</strong> <output id="student-preview">'+escape(studentLabel())+'</output></p>'+
+        '<p class="error" id="form-error" role="alert"></p><button type="submit">確認身分・展開任務</button></form>':''),'registration');
+  }
+  function speech(who,lines,stage='',controls=''){
+    return '<div class="speech" data-who="'+escape(who)+'"><b>'+escape(who)+'</b><i></i><i></i><i></i><i></i>'+
+      (stage?'<small id="stage">'+escape(stage)+'</small>':'')+lines.map(text=>'<p>'+escape(text)+'</p>').join('')+controls+'</div>';
+  }
+  function prologue(){
+    return '<section class="story palace-qi">'+title('序章','齊王的委託')+
+      '<div class="standing character-0" role="img" aria-label="齊王"></div>'+
+      speech('齊王',speeches,'','<div class="speech-controls">'+btn('接受委託','director')+'</div>')+'</section>';
+  }
+  function signature(){
+    const d=state.student;
+    return ['學習模式：小組挑戰','班別：'+d.className,'組別：'+d.group,'組員：'+d.members.join('、'),'完成狀態：已完成全部學習活動'].join('\n');
+  }
+  function appendix(){
+    return ['劇本初稿',state.draft,'AI 建議',state.advice,'小組採納決定及原因',state.decision].join('\n\n');
+  }
+
+  function quiz(isDirector) {
+    const index = isDirector ? state.first : state.second;
+    const slot = isDirector ? index : index + 3;
+    const question = L.director[state.director[index]];
+    const scene = L.scenes[state.mission];
+    const options = isDirector ? question.options : scene.steps[index];
+    const solved = state.answers[slot].includes(0);
+    const hint = isDirector ? question.hint : [L.reasons[0],scene.guide,L.reasons[2]][index];
+    const why = isDirector ? question.why : [
+      '從楚王的動作和話語可看出，他想藉這次安排讓使者或齊國難堪。',
+      '這個想法抓住了楚王說法的矛盾，為下一步回應找到立足點。',
+      '晏子沿用楚王的話，把問題帶回待人或出使應有的態度，語氣仍然有禮。'
+    ][index];
+    const speaker = isDirector ? question.speaker : '楚王';
+    let content='';
+    const character = speaker === '晏子' ? '2'+(solved?' confident':'') : '1'+(solved&&!isDirector?' awkward':'');
+    const backdrop = isDirector && [1,2].includes(state.director[index]) ? 'gate-stage' : scene.title === '寒酸宴席' && !isDirector ? 'feast-stage' : 'palace-chu';
+
+    if (!isDirector && index > 0) content += `<p class="muted">${L.steps.slice(0,index).map((s,i) => s+'：'+scene.steps[i][0]).join('<br>')}</p>`;
+    content += `<div class="choices" aria-label="選擇最合適的答案">${state.orders[slot].map(n =>
+      `<button type="button" class="choice option ${solved && n === 0 ? 'good' : lastChoice === n ? 'retry' : ''}" data-answer="${n}" ${solved ? 'disabled' : ''}>${options[n]}</button>`).join('')}</div>
+      <p id="quiz-feedback" class="feedback" role="status">${solved ? '答對了！'+(isDirector?why:['楚王想讓齊國難堪。','這個想法抓住了楚王話中的矛盾。','晏子有禮地化解了刁難。'][index]) : feedback}</p>
+      <details><summary>查看答題提示</summary><p>${hint}</p></details>`;
+    if (solved) content += controls(btn(index === 2 ? '領取徽章' : isDirector ? '下一題' : '下一步','next'));
+    return adventure({bg:isDirector?backdrop:'scene-'+state.mission,actor:character,name:speaker,
+      stage:isDirector?'':scene.stage,line:isDirector?'（　　）'+question.line:scene.line,
+      label:isDirector?'第一關 · 我是小導演　'+(index+1)+' / 3':'第二關 · 我是小晏子　'+(index+1)+' / 3',
+      heading:isDirector?question.kind:L.steps[index],
+      question:isDirector?question.context+'（教學仿作）':scene.title+' · 虛構延伸情境',body:content});
+  }
+  function reward(n) {
+    return panel(title(n === 0 ? '第一關完成' : '第二關完成',(team()?escape(state.student.group)+'共同':'')+'獲得「'+L.badges[n]+'」') +
+      collection(n) + '<p>'+(n === 0 ? '你能根據對白和處境，找出合適的舞台提示。' : '你用三個推理步驟，找到既機智又有禮的回應。')+'</p>' +
+      row(btn(n === 0 ? '進入第二關' : '進入第三關',n === 0 ? 'mission' : 'choose')), 'reward');
+  }
+  function chapterHeader(index, desc) {
+    return title('第三關 · 我是小編劇',chapters[index],desc)+
+      `<div class="chapter-meter" aria-label="創作進度"><progress max="6" value="${index+1}"></progress><span>小任務 ${index+1} / 6</span></div>`;
+  }
+  const icons=['bamboo','scroll','vessel'];
+  const medals=['director','envoy','ai-writer'];
+  function collection(n){
+    return '<div class="collection" aria-label="徽章收藏">'+L.badges.map((name,i)=>
+      '<div class="'+(i===n?'unlock':state.badges.includes(name)?'earned':'locked')+'"><img alt="" src="assets/badge-'+medals[i]+'.png"><strong>'+name+'</strong><small>'+(state.badges.includes(name)?'已獲得':'尚未解鎖')+'</small></div>').join('')+'</div>';
+  }
+  function adventure({bg,actor,name,stage,line,label,heading,question,body}){
+    return `<div class="journey">
+      <section class="scene ${bg}">
+        ${actor?'<div class="standing character-'+actor+'" aria-hidden="true"></div>':''}
+        ${speech(name,[line],stage)}
+      </section>
+      <section class="task"><div class="eyebrow">${label}</div><h1 id="heading">${heading}</h1>
+        <p id="question">${escape(question)}</p><div id="choices">${body}</div>
+      </section></div>`;
+  }
+  function advance(label,action,back){
+    return '<p id="form-error" class="error" role="alert"></p><button id="next" type="button" data-action="'+action+'">'+label+'　›</button>'+btn('‹　返回上一步',back,'back');
+  }
+  function choose(){
+    const n=state.selected, s=W[n];
+    return adventure({bg:n===null?'palace-chu':'scene-'+n,actor:'',name:'故事引子',
+      line:s?.background||(n===5?'由你安排地點、刁難和反擊，創作全新的第四幕。':'楚王仍然不甘心，打算再次刁難晏子。這一次，晏子會遇到甚麼難題？'),
+      label:'第三關 · 我是小編劇　1 / 6',heading:'第四幕，由你執筆',question:'',
+      body:'<div class="chapters">'+W.map(s=>'<button class="chapter" data-scene="'+s.id+'" aria-pressed="'+(n===s.id)+'">'+art(s.id)+'<strong>'+s.title+'</strong><small>'+s.hook+'</small></button>').join('')+'</div><button class="create" data-scene="5" aria-pressed="'+(n===5)+'"><img src="assets/icon-scroll.png" alt="">自創劇情　展開空白卷軸</button>'+
+(n===5?field('opening','新的刁難事件',activeFields().opening)+field('place','地點（可選）',activeFields().place,'預設楚國宮殿',false):'')+advance('確認情境','begin-writing','reward2')});
+  }
+
+  function field(id, label, value, hint = '', multiline = true, extra = '') {
+    const attributes = `id="f-${id}" name="${id}" ${hint ? 'aria-describedby="hint-'+id+'"' : ''} ${extra}`;
+    return `<label class="field"><span>${label}</span>${hint ? `<small id="hint-${id}">${hint}</small>` : ''}
+      ${multiline ? `<textarea ${attributes} rows="3">${escape(value)}</textarea>` : `<input ${attributes} value="${escape(value)}">`}</label>`;
+  }
+  const activeFields=()=>state.drafts[state.selected];
+  const scene=()=>W[state.selected];
+  const ends=['感到尷尬，改變原來的安排。','無法反駁，只好作出讓步。','佩服晏子的機智，改變態度。','我有其他合理的結局。'];
+  const own={label:'自創策略',q:'楚王想達到甚麼目的？他的做法有甚麼不合理的地方？晏子可以怎樣利用這一點反擊？',words:'道理、尊重、身分、禮節',frames:['既然……，……。','難道……嗎？','假如……，……。']};
+  const custom={title:'自創劇情',actions:[],routes:[],words:'使者、招待、齊國、身分',frames:['先生……，怎麼……？','難道……嗎？'],endQ:'這件事最後怎樣解決？',endWords:'改口、讓步、尷尬'};
+  const validInk=t=>C.hasText(t)&&!/[＿_□▢]|【填寫】/.test(t)&&!templates.some(f=>t.replace(/\s/g,'').includes(f));
+  const templates=[...W,custom,own,...W.flatMap(x=>x.routes)].flatMap(x=>x.frames);
+  function plan(d){
+    const s=scene()||custom,r=s.routes.find(x=>x.id===d.direction)||own;
+    return {s,r,intent:d.purpose==='own'?d.intent:s.intents?.[d.purpose],strategy:r===own?d.strategy||own.label:r.label};
+  }
+  function script(d){
+    const s=scene(),stage=d.yanStage.trim();
+    return ['第四幕　'+(s?.title||'自創劇情'),'地點：'+(d.place?.trim()||'楚國宮殿'),'登場人物：楚王、晏子','（幕啟。'+(s?.background||d.opening)+'）','楚王：'+d.kingLine,'晏子：'+(/^[（(].*[）)]$/s.test(stage)?stage:'（'+stage+'）')+d.yanLine,'楚王：'+d.ending,'（幕下。）'].join('\n\n');
+  }
+  function whole(t){
+    const lines=t.split('\n').map(x=>x.trim()).filter(Boolean);
+    const kings=lines.filter(x=>/^楚王[：:]/.test(x));
+    return C.validateRevision(t)&&validInk(t)&&kings.length>=2&&kings.every(x=>validInk(x.slice(3).replace(/^[（(][^）)]*[）)]/,'')))&&lines.some(x=>{
+      const m=x.match(/^晏子[：:]\s*[（(]([^）)]+)[）)](.+)/);return m&&validInk(m[1])&&validInk(m[2]);
+    });
+  }
+  function logText(){
+    const d=activeFields(),{s,intent,strategy}=plan(d);
+    return ['V1.3 教學重構版　創作紀錄',team()?signature():'個人挑戰　'+studentLabel()+'\n完成狀態：已完成全部學習活動','故事情境：'+s.title+(scene()?'（系統提供背景）':'　'+d.opening),'構思方向（可選用錦囊）','楚王用意：'+intent,'反擊策略：'+strategy,'結局方向：'+ends[d.finish],'創作欄原文','楚王對白：'+d.kingLine,'晏子舞台提示：'+d.yanStage,'晏子反擊：'+d.yanLine,'反應及結局：'+d.ending,'劇本初稿',state.draft,'AI 建議',state.advice,'採納決定及原因',state.decision,'最終劇本',state.revision].join('\n\n');
+  }
+  function option(id){
+    const d=activeFields(),[key,value]=id.split(':');d[key]=value;save();render();
+    if(key==='finish')$('f-ending')?.scrollIntoView({block:'nearest'});
+  }
+  window.visualViewport?.addEventListener('resize',()=>{
+    if(document.activeElement?.matches('textarea,input'))document.activeElement.scrollIntoView({block:'center'});
+  });
+  function write(){
+    const d=activeFields(),{s,r,intent,strategy}=plan(d),n=state.writingStep,k=n===3?3+(d.part||0):n===4?6:n;
+    const cards=(key,items)=>items.map(([id,t],i)=>'<button class="choice" data-option="'+key+':'+id+'" aria-pressed="'+(d[key]===String(id))+'">'+(key==='direction'&&i<3?'<img alt="" src="assets/icon-'+icons[i]+'.png">':'')+'<span>'+escape(t)+'</span></button>').join('');
+    const chips=xs=>xs.map(w=>'<button type="button" class="quiet inkword" data-ink="'+escape(w)+'">'+escape(w)+'</button>').join('');
+    const kit=x=>'<details class="pouch"><summary>創作錦囊 · 相關詞語</summary>'+chips(x.words.split('、'))+'<details><summary>不完整句式 · 把每個 □ 換成自己的話</summary>'+chips(x.frames)+'</details></details>';
+    const input=(id,label,hint='')=>field(id,label,d[id]||'',hint);
+    let body='',line=s.background||d.opening,stage=s.title,name='旁白',actor='1',heading='',question='';
+    if(k===1){
+      heading='看穿楚王';question='互捉心理 · 楚王在想甚麼？他希望晏子有甚麼反應？晏子看出了甚麼？';
+      body='<h2>楚王真正的用意是甚麼？</h2>'+(scene()?cards('purpose',[...s.intents.map((t,i)=>[i,t]),['own','我有其他想法']]):'')+(d.purpose==='own'?input('intent','寫下你的想法'):'');
+    }else if(k===2){
+      heading='楚王出招';question='想一想楚王的性格。他會直接嘲笑晏子，還是假裝客氣，暗中諷刺他？';
+      stage='楚王的用意';line=intent;body=input('kingLine','楚王的刁難對白','傲慢、輕蔑、自以為是。試寫一至兩句。')+kit(s);
+    }else if(k<6){
+      name='楚王';stage='剛才的刁難';line=d.kingLine;actor='2 confident';
+      if(k===3){
+        heading='晏子反擊 · 找突破口';question=(team()?'一起討論，':'')+'像第二關一樣，找出楚王做法中的矛盾。';
+        body=(scene()?cards('direction',[...s.routes.map(x=>[x.id,x.label]),['own','自創策略']]):'')+(d.direction?'<p>'+escape(r.q)+'</p>'+(r===own?input('strategy','自己的策略',scene()?'可簡短記下想法。':'寫下你想到的突破口。'):''):'');
+      }else if(k===4){
+        heading='晏子反擊 · 舞台提示';question='晏子面對楚王的刁難時，應該有怎樣的動作、神態或語氣？';
+        body=input('yanStage','寫一項舞台提示','回想第一關，描寫要配合性格和情境，並非愈多愈好。')+'<details class="pouch"><summary>創作錦囊 · 動作、神態、語氣</summary>'+Object.entries({動作:[...s.actions,'拱手','抬頭','輕輕搖頭','站在原地','打量眼前的物件'],神態:['微微一笑','神色自若','若有所思','面帶笑容','神情嚴肅'],語氣:['不慌不忙地','從容地','恭敬地','平靜地','意味深長地']}).map(([a,b])=>'<h3>'+a+'</h3>'+chips(b)).join('')+'</details>';
+      }else{
+        heading='晏子反擊 · '+strategy;question=r.q;
+        body=input('yanLine',team()?'一起討論，寫出你們的反擊對白。':'寫出你的反擊對白。','試寫一至兩句。可用「既然……，……。」或其他句式。')+kit(r);
+      }
+    }else{
+      heading='故事落幕';stage=d.yanStage;line=d.yanLine;name='晏子';actor='1';question='聽完晏子的反擊，楚王會如何收場？';
+      body=(d.finish===undefined?cards('finish',ends.map((t,i)=>[i,t])):'<details><summary>'+ends[d.finish]+'　更改方向</summary>'+cards('finish',ends.map((t,i)=>[i,t]))+'</details>')+(d.finish!==undefined?input('ending','楚王的反應及對白',['楚王會怎樣掩飾尷尬，改變甚麼安排？','他會作出甚麼讓步？','他的說話會有甚麼改變？','怎樣回應晏子的反擊？'][d.finish]+' 建議寫（舞台提示）和一句對白。')+'<details class="pouch"><summary>落幕錦囊</summary><p>'+s.endQ+'</p>'+chips(s.endWords.split('、'))+'</details>':'');
+    }
+    return adventure({bg:scene()?'scene-'+s.id:'palace-chu',actor,name,line,stage,label:'第三關 · '+s.title+'　'+(n+1)+' / 6',heading:escape(heading),question,body:body+advance(k===6?'編劇審稿':'下一步','writing-next','writing-prev')+'<details><summary>即時劇本預覽</summary><div id="live">'+manuscript(script(d))+'</div></details>'});
+  }
+  function moveInk(by){
+    const d=activeFields(),n=state.writingStep,{intent}=plan(d);
+    if(by>0){
+      const value=[null,intent,d.kingLine,[d.direction==='own'&&!scene()?d.strategy:d.direction,d.yanStage,d.yanLine][d.part||0],d.finish!==undefined&&d.ending][n];
+      if(!validInk(value||'')||d.chipsOnly?.[n===3?['strategy','yanStage','yanLine'][d.part||0]:n===2?'kingLine':'ending']&&n!==1)return $('form-error').textContent='請先選定方向或自行寫下內容。錦囊詞語要自行組織，並填好每個 □。';
+    }
+    if(n===1&&by<0)return navigate('choose');
+    if(n===4&&by>0){
+      const base=script(d);
+      if(d.base!==base){
+        if(d.preview&&d.preview!==d.base){
+          if(!confirm('要先備份進階編輯稿，再按新內容整理劇本嗎？'))return;
+          (d.backups??=[]).push(d.preview);
+        }
+        d.base=base;d.preview=d.manualCast?review.setCast(base,review.names(d.manualCast)):base;
+        d.verify=!!d.manualCast||/侍從|大臣|宮女|衛士/.test(base);
+      }
+      state.draft=d.preview;return navigate('preview');
+    }
+    if(n===3&&(d.part||0)+by>=0&&(d.part||0)+by<=2)d.part=(d.part||0)+by;
+    else{state.writingStep+=by;d.part=by<0?2:0}
+    navigate('write');
+  }
+
+
+  function manuscript(t){
+    let n=0;
+    return t.split('\n').map(row=>{
+      if(!row.trim())return '';
+      n++;
+      if(n===1)return '<h1>'+escape(row)+'</h1>';
+      if(n<4)return '<div class="meta">'+escape(row)+'</div>';
+      const m=/^([^：（(]{1,25}[：:])([（(][^）)]*[）)])?(.*)$/.exec(row);
+      if(!m)return '<p class="direction">'+escape(row)+'</p>';
+      return '<p class="turn"><b class="'+(m[1].startsWith('楚王')?'king':'')+'">'+escape(m[1])+'</b><em>'+escape(m[2])+'</em>'+escape(m[3])+'</p>';
+    }).join('');
+  }
+  function preview(){
+    const d=activeFields();
+    return '<div class="desk"><article class="folio"><div class="eyebrow">編劇審稿 · 6 / 6</div><div id="reading">'+manuscript(state.draft)+'</div><div id="editing" hidden>'+field('draft','我的第四幕',state.draft,'',true,'class="long"')+btn('完成修改','read-script')+'</div></article>'+
+      '<aside class="audit"><h2>審稿提示</h2><ol><li>人物 · 楚王及晏子的說話符合他們的性格嗎？</li><li>劇本 · 舞台提示能幫助演員知道怎樣演繹人物嗎？</li><li>情節 · 楚王的刁難、晏子的反擊及結局能互相配合嗎？</li></ol>'+
+      (d.verify?'<p class="notice">你修改了文字，請在進階編劇工具核對登場人物。只在對白中被提及的人不用列入。</p>':'')+
+      '<details id="tools"><summary>進階編劇工具</summary>'+row(btn('修改名稱及地點','meta','quiet'),btn('核對登場人物','cast','quiet'),btn('增刪及排列段落','segments','quiet'),btn('修改全文','edit-script','quiet'))+
+      (d.backups?.length?'<details><summary>先前創作及還原</summary>'+d.backups.map((t,i)=>pre(t)+'<button data-restore="'+i+'">還原這一稿</button>').join('')+'</details>':'')+'</details>'+
+      '<p id="form-error" class="error" role="alert"></p>'+controls(btn('已閲讀劇本，進入智慧書房','ai'),btn('上一頁','writing-last','quiet'))+'</aside></div>';
+  }
+
+  function commit(text){
+    const d=activeFields();
+    if(text!==state.draft){
+      (d.backups??=[]).push(state.draft);
+      review.update(d,text);state.draft=text;
+    }
+    save();render();
+  }
+  function segments(){
+    if(!C.revisedParts(currentText())||!currentText().includes('幕下'))return notify('請先在全文補回幕名、地點、登場人物及幕下。');
+    const {rows,ids}=review.parts(currentText());
+    openDialog('安排劇本段落',row(btn('新增人物對白','add-line'),btn('新增舞台提示','add-stage'))+
+      ids.map((at,i)=>'<p>'+escape(rows[at])+'</p>'+row(...['上移','下移','刪除'].map((label,j)=>'<button class="quiet" data-move="'+i+','+[-1,1,0][j]+'" '+((j===0&&!i)||(j===1&&i===ids.length-1)?'disabled':'')+'>'+label+'</button>'))).join(''));
+  }
+  function addPart(spoken){
+    openDialog(spoken?'新增人物對白':'新增舞台提示',(spoken?field('speaker','人物（可選擇或自行填寫）','','',false,'list="actors"')+'<datalist id="actors">'+review.names([...review.cast(currentText()),'侍從'].join('、')).map(n=>'<option value="'+escape(n)+'"></option>').join('')+'</datalist>':'')+
+      field('action','舞台提示','','',false)+(spoken?field('speech','對白',''):'')+'<p class="error" id="problem"></p>'+btn('加入劇本','append'));
+  }
+
+
+  const verdicts=['採納','部分採納','不採納'];
+  function reasons(){
+    const list=state.verdict==='不採納'?['原來的內容更符合人物性格。','AI 的建議不符合我的劇情。','原來的表達已經足夠清楚。']:['能令人物對白更生動。','能令故事情節更合理。','能令晏子的反擊更機智。','能令文字表達更清楚。'];
+    return [...list,'其他原因（自行填寫）'];
+  }
+  const steps=['取得建議','判斷建議','修訂劇本'];
+  let editing=-1, paragraphs=[];
+  const stageNo=()=>[1,2,3].includes(state.study)?state.study:1;
+  function decisionPanel(){
+    const icons=['scroll','bamboo','vessel'];
+    const cards=verdicts.map((t,i)=>'<button class="judgment" data-verdict="'+i+'" aria-pressed="'+(state.verdict===t)+'"><img src="assets/icon-'+icons[i]+'.png" alt=""><strong>'+t+'</strong></button>').join('');
+    const options=reasons().map((t,i)=>'<button class="choice" data-reason="'+i+'" aria-pressed="'+(state.reason===t)+'">'+t+'</button>').join('');
+    return '<div class="judgments">'+cards+'</div>'+(state.verdict?'<h3>選一個原因，進入修訂</h3><div class="reason-list">'+options+'</div>'+
+      (state.reason===reasons().at(-1)?field('ownReason','我的原因',state.ownReason||'','',false):''):'');
+  }
+  function decisionText(){
+    const reason=state.reason===reasons().at(-1)?state.ownReason:state.reason;
+    return state.verdict&&C.valid(reason)?state.verdict+'：'+reason:'';
+  }
+  function paper(){
+    if(editing==='all')return field('revision','修改全文',state.revision,'保留幕名、地點、登場人物、幕啟及幕下。',true,'class="long"')+btn('完成修改','finish-edit');
+    paragraphs=state.revision.split(/((?:\r?\n)+)/);
+    let n=0;
+    const content=paragraphs.map((t,i)=>{
+      if(i%2||!t.trim())return '';
+      n++;
+      const m=n>3&&/^([^：（(]{1,25}[：:])([（(][^）)]*[）)])?(.*)$/.exec(t);
+      const line=m?'<b class="'+(m[1].startsWith('楚王')?'royal':'')+'">'+escape(m[1].slice(0,-1))+'</b><em>'+escape(m[2])+'</em>'+escape(m[3]):escape(t);
+      const kind=n===1?'book-title':n<4?'book-meta':m?'dialogue-line':'cue';
+      return '<div class="passage '+kind+'" id="row-'+i+'">'+(editing===i?
+        '<div class="ink">'+field('part'+i,'修改第 '+n+' 段',t)+btn('完成修改','finish-edit')+'</div>':
+        '<div>'+line+'</div><button class="pen" data-editline="'+i+'" aria-label="修改第 '+n+' 段">✎<span>修改</span></button>')+'</div>';
+    }).join('');
+    return '<div class="scrollbook">'+content+'</div><details class="extras"><summary>進階編劇工具</summary>'+
+      row(btn('修改全文','toggle-full','quiet'),btn('核對登場人物','cast','quiet'),btn('增刪及排列段落','segments','quiet'))+
+      (state.revisionHistory?.length?'<details><summary>還原先前修訂</summary>'+state.revisionHistory.map((text,i)=>pre(text)+'<button data-undo="'+i+'">還原這一稿</button>').join('')+'</details>':'')+'</details>';
+  }
+  function ai(){
+    const step=stageNo(),parts=C.revisedParts(state.revision)||C.revisedParts(state.draft)||[];
+    const guide=team()?['一起閱讀 Gemini 的回覆，記下一項改善建議。','你們認同 AI 的建議嗎？一起決定取捨。',state.verdict==='不採納'?'你們可以保留原稿。請一起讀一遍。':'合力修改你們的劇本。點選段落旁的筆即可修改。'][step-1]:['把指令貼到 Gemini，帶回一項能讓劇本更好的建議。','這項建議適合你的故事嗎？由你決定取捨。',state.verdict==='不採納'?'你可以保留原稿。讀一遍，看看演員能否照着演出。':'點選段落旁的筆，修改你想採納的部分。'][step-1];
+    const nav=steps.map((t,i)=>'<button data-step="'+(i+1)+'" '+(i+1>step?'disabled':i+1===step?'aria-current="step"':'')+'><span>'+(i+1<step?'✓':i+1)+'</span>'+t+'</button>').join('');
+    const left='<section class="scene palace-qi"><div class="bookplate"><small>第四幕</small><strong>'+escape(parts[0])+'</strong><span>'+escape(parts[1])+'　·　'+escape(parts[2])+'</span></div><div aria-hidden="true" class="standing character-2 confident"></div>'+speech('晏子',[guide])+'</section>';
+    let body='',main='';
+    if(step===1){
+      body='<div class="send">'+btn('複製 AI 指令','prompt')+'<a class="button quiet" href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer">前往 Gemini ↗</a></div>'+
+        '<details><summary>查看完整 AI 指令</summary>'+pre(C.prompt(state.draft,state.student))+'</details>'+
+        '<p class="privacy">若 AI 代寫答案，請先理解建議，再自行修改，切勿照抄。送出前，請核對指令中沒有'+(team()?'任何組員姓名、組別、':'姓名、')+'班別、學號或其他個人資料。</p>'+
+        field('advice','Gemini 建議我怎樣改？',state.advice,'貼上或簡記一項實際改善建議即可。');
+      main=btn('判斷這項建議　›','study-next');
+    }else{
+      body='<div class="quote"><strong>'+(step===2?'AI 建議':escape(state.verdict))+'</strong><span>'+escape(state.advice)+'</span></div>';
+      if(step===2){
+        body+='<div id="decision-panel">'+decisionPanel()+'</div>'+(state.previousDecision?'<details><summary>舊版取捨紀錄</summary>'+pre(state.previousDecision)+'</details>':'');
+        main='<div id="reason-next">'+reasonNext()+'</div>';
+      }else{
+        body+='<div id="revision-editor">'+paper()+'</div>';
+        main=btn('完成修訂，領取成果卡','check-ai');
+      }
+    }
+    return '<div class="journey study phase-'+step+'">'+left+'<section class="task"><div class="study-title"><h1>金牌編劇・智慧書房</h1></div><nav class="study-nav" aria-label="智慧書房進度">'+nav+'</nav><h2>'+['取得 AI 建議','判斷 AI 建議','修訂劇本'][step-1]+'</h2>'+body+
+      '<div class="study-actions"><p class="error" id="form-error" role="alert"></p>'+row(step>1?btn('‹ 返回','study-back','back'):'',btn('稍後繼續','pause','back'),main)+'</div></section></div>';
+  }
+  function reasonNext(){
+    return state.reason?btn('修訂劇本　›','study-next'):'';
+  }
+  function switchStudy(n){
+    editing=-1;state.study=n;save();render(true);
+  }
+  function remember(){
+    const history=state.revisionHistory??=[];
+    if(history.at(-1)!==state.revision)history.push(state.revision);
+  }
+  function showEditor(index){
+    if(index!==-1)remember();
+    const previous=editing;
+    editing=index;
+    $('revision-editor').innerHTML=paper();
+    const input=$('revision-editor').querySelector('textarea');
+    if(input){input.focus({preventScroll:true});input.scrollIntoView({block:'center'});}
+    else if(typeof previous==='number')$('row-'+previous)?.scrollIntoView({block:'nearest'});
+    else window.scrollTo(0,0);
+  }
+  function currentText(){return state.page==='ai'?state.revision:state.draft}
+  function updateText(text){
+    if(state.page!=='ai')return commit(text);
+    remember();state.revision=text;editing=-1;save();render();
+  }
+
+  function hasAdvice(){
+    return C.valid(state.advice)&&!/^(沒有|未取得|未有|暫無|沒有建議|未收到)[。！]?$/.test(state.advice.trim());
+  }
+
+
+  function resultSections() {
+    const [name, place, cast] = C.revisedParts(state.revision) || [activeFields().title,activeFields().place,activeFields().cast];
+    return { name, place, cast, body:C.finalScriptBody(state.revision) };
+  }
+  function record() {
+    if(team())return [C.name,'金牌編劇',signature(),state.badges.join('、'),'最終劇本',state.revision,appendix()].join('\n\n');
+    return `《${C.name}》\n金牌編劇\n使者：${studentLabel()}\n徽章：${state.badges.join('、')}\n\n`+
+      state.revision;
+  }
+  function output() {
+    const result = resultSections();
+    const scriptBlocks = result.body.split(/\n+/).map(block => {
+      const spoken = /^([^：（(]{1,25})\s*[：:]\s*([\s\S]*)$/.exec(block.trim());
+      return spoken ? `<div class="script-turn"><strong class="${spoken[1]==='晏子'?'envoy':''}">${escape(spoken[1])}</strong><p>${escape(spoken[2])}</p></div>`
+        : `<p class="script-direction">${escape(block)}</p>`;
+    }).join('');
+    return panel('<div class="no-print">'+collection(2)+`${title('三枚徽章已集齊',(team()?'恭喜'+escape(state.student.group)+'！你們成為金牌編劇！':'金牌編劇成果卡'),'已完成 AI 修訂及全部學習活動，獲得「AI 小編劇」。長劇本會自動分頁。')}
+      ${row(btn('下載 Padlet 圖片','png'),btn('下載 A4 PDF','pdf','quiet'))}
+      <details class="secondary-exports"><summary>更多劇本選項</summary>${row(btn('下載創作紀錄（含 AI 建議）','download-log','quiet'),btn('複製劇本','copy-record','quiet'),btn('下載劇本文字檔','download-record','quiet'),btn(compare ? '收起劇本比較' : '比較初稿與終稿','compare','quiet'))}</details></div>
+      <article id="result-card" class="playbill">
+      <header class="playbill-cover"><p>${C.name}</p><h2>第四幕　${escape(result.name)}</h2></header>
+      <dl class="playbill-meta"><div><dt>${team()?'共同創作':'使者'}</dt><dd style="white-space:pre-wrap;overflow-wrap:anywhere">${escape(team()?signature():studentLabel())}</dd></div><div><dt>地點</dt><dd>${escape(result.place)}</dd></div><div><dt>登場人物</dt><dd>${escape(result.cast)}</dd></div></dl>
+      <section class="playbill-script" aria-label="劇本正文">${scriptBlocks}</section>
+      <div class="playbill-awards">${badges(state.badges)}</div></article>
+      ${compare ? '<section id="comparison" class="no-print" tabindex="-1"><h2>劇本比較</h2><div class="compare"><div><h3>初稿</h3>'+pre(state.draft)+'</div><div><h3>終稿</h3>'+pre(state.revision)+'</div></div></section>' : ''}`, 'wide');
+  }
+  function render(focus = false) {
+    const target = atHome ? 'home' : state.page;
+    if(target!=='ai')editing=-1;
+    const pages = {home,register,prologue,director:()=>quiz(true),reward1:()=>reward(0),mission:()=>quiz(false),
+      reward2:()=>reward(1),choose,write,preview,ai,output};
+    const stage = pageLevel[target];
+    const completed = target === 'output' ? levels.length : stage;
+    const current=target==='director'?state.first+1:target==='mission'?state.second+1:target==='choose'?1:target==='write'?state.writingStep+1:target==='preview'?6:0;
+    $('progress').innerHTML=atHome?'':'<div class="trail"><b>'+levels[stage]+(current?'　'+current+' / '+(stage===4?6:3):'')+'</b><div>'+levels.map((l,i)=>'<i title="'+l+'" class="'+(i<completed?'done':i===stage?'now':'')+'">'+(i<completed?'✓':'')+'</i>').join('')+'</div></div>';
+
+    $('sound').textContent = (state?.sound ?? soundPreference) ? '音效開' : '音效關';
+    $('sound').setAttribute('aria-pressed', String(!!(state?.sound ?? soundPreference)));
+    screen.innerHTML = pages[target]();
+
+    if (focus) { window.scrollTo(0,0); screen.focus({preventScroll:true}); }
+  }
+  function openDialog(heading, body) {
+    dialog.innerHTML = `<h2 id="dialog-title">${heading}</h2>${body}${row(btn('關閉','close','quiet'))}`;
+    if (!modal.open) {
+      if (typeof modal.showModal === 'function') modal.showModal();
+      else modal.setAttribute('open','');
+    }
+  }
+  function closeDialog() {
+    if (typeof modal.close === 'function') modal.close();
+    else modal.removeAttribute('open');
+  }
+  async function copy(text, label) {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify('已複製'+label+'。');
+    } catch {
+      openDialog('手動複製'+label, `<label class="field"><span>請選取以下文字並複製</span><textarea id="manual-copy" class="long" readonly>${escape(text)}</textarea></label>`);
+      $('manual-copy').focus(); $('manual-copy').select();
+    }
+  }
+  function download(href, filename) {
+    const link = document.createElement('a');
+    link.href = href; link.download = filename;
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+  function checkFields(keys, values) {
+    const invalid = keys.find(([id]) => !C.valid(values[id]));
+    if (!invalid) return true;
+    $('form-error').textContent = '請完成「'+invalid[1]+'」，並把提示或省略號改成你自己的文字。';
+    $('f-'+invalid[0]).focus();
+    return false;
+  }
+  function loadArtwork(path) {
+    return new Promise(resolve => {
+      const picture = new Image();
+      picture.onload = () => resolve(picture);
+      picture.onerror = () => resolve(null);
+      picture.src = path;
+    });
+  }
+  async function exportCard(format) {
+    const serial = ++exportSerial;
+    const pdf = format === 'pdf';
+    const fileName = C.fileName(state.student);
+    const heading = pdf ? ' A4 PDF' : 'Padlet 劇本圖片';
+    imageUrls.forEach(url => URL.revokeObjectURL(url));
+    imageUrls = [];
+    const card = resultSections(), owner = studentLabel(), earned = state.badges.join('　·　');
+    openDialog(heading,'<p>正在製作劇本。</p>');
+    const cover = location.protocol === 'file:' ? null : await Promise.race([loadArtwork('assets/cover.jpg'),new Promise(ok=>setTimeout(()=>ok(null),2500))]);
+    if (serial !== exportSerial || !modal.open || $('dialog-title').textContent !== heading) return;
+    const width = 1440, height = Math.round(width * 297 / 210), inset = 96;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) { notify('此瀏覽器暫時無法製作成果卡。'); return; }
+    const font = (size,bold) => (bold ? 'bold ' : '')+size+'px LocalHK, "PingFang HK", "Microsoft JhengHei", sans-serif';
+    const sections = [
+      [C.name,31,'#e6c588',true,14],
+      ['第四幕　'+card.name,60,'#fff8e9',true,60],
+      [team()?signature()+'\n最終劇本':'使者：'+owner,34,'#245044',true,7],
+      ['地點：'+card.place+'　登場人物：'+card.cast,34,'#413b31',false,42],
+      [card.body,41,'#282c25',false,0]
+    ];
+    if(team())sections.push(['\n'+appendix(),34,'#413b31',false,0]);
+    const pages=[[]];
+    let y=95;
+    for(const [text,size,color,bold,gap] of sections){
+      ctx.font=font(size,bold);
+      const dy=size*1.46;
+      function push(line){
+        if(y+dy>height-inset){pages.push([]);y=95}
+        if(!line&&y===95)return;
+        pages.at(-1).push({line,size,color,bold,y});
+        y+=line?dy:dy*.45;
+      }
+      for(const p of text.split('\n')){
+        let line='';
+        for(const ch of p){
+          if(ctx.measureText(line+ch).width>width-2*inset-50){
+            if('，。！？、：）」'.includes(ch)){push(line+ch);line='';continue}
+            push(line);line='';
+          }
+          line+=ch;
+        }
+        if(line||!p)push(line);
+      }
+      y+=gap;
+    }
+    try{
+      const blobs=[];
+      for(const [i,items] of pages.entries()){
+        ctx.fillStyle='#fffaf0';ctx.fillRect(0,0,width,height);
+        const cap=items.filter(x=>x.color.startsWith('#e6')||x.color==='#fff8e9').at(-1);
+        const h=cap?cap.y+cap.size*1.5+18:70;
+        ctx.fillStyle='#153f37';ctx.fillRect(0,0,width,h);
+        if(cover&&cap){
+          ctx.save();ctx.beginPath();ctx.rect(0,0,width,h);ctx.clip();ctx.globalAlpha=.18;
+          const scale=Math.max(width/cover.width,h/cover.height);
+          ctx.drawImage(cover,0,(h-cover.height*scale)/2,width*scale,cover.height*scale);
+          ctx.restore();
+        }
+        ctx.textBaseline='top';
+        if(!cap){ctx.fillStyle='#fff8e9';ctx.font=font(28,true);ctx.fillText('第四幕　'+card.name,inset,18,width-inset*2)}
+        ctx.fillStyle='#b88a45';ctx.fillRect(0,h,width,5);ctx.fillRect(inset,height-78,width-2*inset,2);
+        for(const item of items){
+          ctx.fillStyle=item.color;ctx.font=font(item.size,item.bold);ctx.fillText(item.line,inset,item.y);
+        }
+        ctx.fillStyle='#665339';ctx.font=font(25,true);
+        ctx.fillText(earned,inset,height-59,width-3*inset);
+        ctx.fillText((i+1)+' / '+pages.length,width-inset-90,height-59);
+        blobs.push(await new Promise((ok,fail)=>canvas.toBlob(v=>v?ok(v):fail(),pdf?'image/jpeg':'image/png',.94)));
+      }
+      const files=pdf?[await window.makeImagePdf(blobs,width,height)]:blobs;
+      if(serial!==exportSerial||!modal.open||$('dialog-title').textContent!==heading)return;
+      imageUrls=files.map(blob=>URL.createObjectURL(blob));
+      openDialog(heading,imageUrls.map((url,i)=>{
+        const suffix=pdf?'.pdf':(files.length>1?'_'+(i+1):'')+'.png';
+        return '<a class="button" href="'+url+'" download="'+escape(fileName+suffix)+'">'+(pdf?'儲存 PDF':'儲存圖片 '+(i+1)+' / '+files.length)+'</a>'+(pdf?'':'<img src="'+url+'" alt="劇本第'+(i+1)+'頁">');
+      }).join(''));
+    }
+
+ catch {
+      notify('製作成果卡失敗，請重試或下載劇本文字檔。');
+    }
+  }
+
+  function quizAnswer(button) {
+    const director = state.page === 'director';
+    const n = Number(button.dataset.answer);
+    const slot = director ? state.first : state.second + 3;
+    if (state.answers[slot].includes(0)) return;
+    state.answers[slot].push(n); save();
+    lastChoice = n;
+    if (n === 0) {
+      sound(); render();
+      screen.querySelector('[data-action="next"]').focus();
+    } else {
+      screen.querySelectorAll('[data-answer]').forEach(node => node.classList.toggle('retry',node === button));
+      $('quiz-feedback').textContent = feedback = '這個選項不太合適。看看提示，再試一次。';
+    }
+  }
+  function advanceQuiz() {
+    const first = state.page === 'director';
+    const key = first ? 'first' : 'second';
+    const index = state[key];
+    if (!state.answers[index + (first ? 0 : 3)].includes(0)) return;
+    if (index === 2) {
+      badge(first ? 0 : 1);
+      navigate(first ? 'reward1' : 'reward2');
+    } else { state[key]++; navigate(state.page); }
+  }
+  function selectScene(n) {
+    if(state.selected!==n && state.drafts[state.selected]?.dirty && !confirm('切換情境會改變劇本。原情境的內容會保留，繼續嗎？')) return;
+    state.selected = n;
+    if (!state.drafts[n]) {
+      state.drafts[n] = Object.fromEntries(L.fields.map(([key]) => [key,'']));
+    }
+    save();
+    render();
+  }
+  function confirmReset(action, step) {
+    confirmAction = action;
+    const label = {restart:'重新開始？','change-student':'更換學生？',clear:'清除本機學習紀錄？'}[action];
+    openDialog(step === 1 ? label : '再次確認',
+      '<p>'+ (step === 1 ? '重新開始或切換模式會移除目前的名冊、進度、劇本和徽章。可先複製備份，貼到私人備忘錄儲存。' : '確定移除本機紀錄？此操作完成後無法復原。')+'</p>'+
+      row(step===1?btn('先複製進度備份','backup','quiet'):'',btn(step === 1 ? '繼續確認' : '確定移除',step === 1 ? 'confirm-1' : 'confirm-2','danger')));
+  }
+  const actions = {
+    start() { if (!state) { state = C.fresh(); state.student.mode=null; state.sound = soundPreference; } navigate('register'); },
+    'add-member'(){state.student.members.push('');save();render();},
+    register() {
+      if (!C.studentReady(state.student)) {
+        if(team()){ $('form-error').textContent='請選擇班別、填寫組別和至少兩位組員的姓名。姓名不可含數字。';return; }
+        $('form-error').textContent = '請選擇班別，填寫姓名及 1 至 99 的整數學號。';
+        const {className,name,number} = C.normalizeStudent(state.student);
+        if (!className) screen.querySelector('[name=className]').focus();
+        else if (!name || !C.studentReady({className,name,number:'01'})) $('f-name').focus();
+        else if (!number) $('f-number').focus();
+        return;
+      }
+      state.student = C.normalizeStudent(state.student);
+      const resume = state.resume || 'prologue';
+      delete state.resume;
+      navigate(resume);
+    },
+    continue() { navigate(state.page); },
+    pause() { save(); atHome = true; render(true); },
+    director() { navigate('director'); },
+    mission() { navigate('mission'); },
+    reward2() { navigate('reward2'); },
+    choose() { navigate('choose'); },
+    'begin-writing'() {
+      if (state.selected === null) { $('form-error').textContent = '請先選擇一個劇情。'; return; }
+      if(!scene()){if(!validInk(activeFields().opening))return $('form-error').textContent='請交代新的刁難事件。';Object.assign(activeFields(),{purpose:'own',direction:'own'})}state.writingStep=1;activeFields().part=0;
+      navigate('write');
+    },
+    'writing-prev'(){moveInk(-1)},
+    cast(){
+      openDialog('核對登場人物',field('cast','登場人物',review.cast(currentText()).join('、'),'用頓號分隔姓名，可新增或刪除。記得列出有動作但沒有對白的人物。',false)+btn('確認人物','confirm-cast'));
+    },
+    'confirm-cast'(){
+      const list=review.names($('f-cast').value);
+      if(!list.length)return $('f-cast').focus();
+      closeDialog();updateText(review.setCast(currentText(),list));
+      if(state.page==='ai')return;
+      activeFields().manualCast=list.join('、');activeFields().verify=false;save();render();
+    },
+    segments,'add-line'(){addPart(true)},'add-stage'(){addPart(false)},
+    append(){
+      const who=$('f-speaker')?.value||'',stage=$('f-action').value,line=$('f-speech')?.value||'';
+      if($('f-speaker')?(!C.valid(who)||!C.valid(line)):!C.valid(stage))return $('problem').textContent='請填妥人物及對白，或寫下舞台提示。';
+      closeDialog();updateText(review.add(currentText(),who,stage,line));
+    },
+
+    'download-log'(){
+      const blob=new Blob(['\ufeff',logText()],{type:'text/plain;charset=utf-8'});
+      const link=URL.createObjectURL(blob);download(link,C.fileName(state.student)+'_創作紀錄.txt');setTimeout(()=>URL.revokeObjectURL(link),30000);
+    },
+
+    'edit-script'(){const d=activeFields();(d.backups??=[]).push(state.draft);save();$('reading').hidden=true;$('editing').hidden=false;$('f-draft').focus();},
+    'read-script'(){render();},
+    'writing-last'(){state.writingStep=4;navigate('write');},
+    'writing-next'(){moveInk(1)},
+    ai(){
+      if(state.page==='preview'){
+        if(activeFields().verify){$('tools').open=true;return actions.cast()}
+        if(!whole(state.draft))return $('form-error').textContent='請填好方格，保留幕名、地點、登場人物、幕啟、楚王出招、晏子舞台提示與對白、楚王收場和幕下。';
+      }
+      if(!state.revision)state.revision=state.draft;
+      state.study=1;
+      navigate('ai');
+    },
+
+    next:advanceQuiz,
+    prompt() { copy(C.prompt(state.draft,state.student),'AI 指令'); },
+    'toggle-full'(){showEditor('all')},
+    'finish-edit'(){save();showEditor(-1)},
+    'study-back'(){switchStudy(Math.max(1,stageNo()-1))},
+    'study-next'(){
+      if(!hasAdvice()){
+        $('form-error').textContent='請記下一項 Gemini 真實提供的建議，或儲存並稍後繼續。';return;
+      }
+      if(stageNo()===2&&!decisionText()){
+        $('form-error').textContent='請選擇或填寫原因。';return;
+      }
+      switchStudy(Math.min(3,stageNo()+1));
+    },
+
+    meta(){
+      const parts=C.revisedParts(state.draft);
+      if(!parts)return notify('請在全文補回幕名、地點及登場人物。');
+      openDialog('修改名稱及地點',field('title','劇本名稱',parts[0],'',false)+field('place','地點',parts[1],'',false)+btn('儲存','save-meta'));
+    },
+    'save-meta'(){
+      const title=$('f-title').value.trim(),place=$('f-place').value.trim();
+      if(!C.valid(title)||!C.valid(place))return notify('請填寫劇本名稱和地點。');
+      const lines=state.draft.split('\n'),ids=lines.map((l,i)=>l.trim()?i:-1).filter(i=>i>=0);
+      lines[ids[0]]='第四幕　'+title;lines[ids[1]]='地點：'+place;
+      const verify=activeFields().verify;
+      closeDialog();commit(lines.join('\n'));activeFields().verify=verify;save();render();
+    },
+    'check-ai'(){
+      const error=t=>$('form-error').textContent=t;
+      if(!hasAdvice())return error('請記下一項 Gemini 實際提供的建議。暫時用不到 Gemini，可儲存並稍後繼續。');
+      if(!verdicts.includes(state.verdict))return error('請選擇採納、部分採納或不採納。');
+      if(!reasons().includes(state.reason)||!decisionText())return error('請選擇或填寫原因。');
+      if(!whole(state.revision))return error('請保留幕名、地點、登場人物、幕啟、楚王出招、晏子舞台提示與對白、楚王收場及幕下。');
+      if(state.verdict!=='不採納'&&state.revision.replace(/\s/g,'')===state.draft.replace(/\s/g,''))return error('請改動你想採納的部分。如決定保留原稿，可選「不採納」並説明原因。');
+      state.decision=decisionText();
+      badge(2);sound();navigate('output');
+    },
+
+    compare() {
+      compare = !compare; render();
+      screen.querySelector('.secondary-exports').open = true;
+      if (compare) $('comparison').focus();
+      else screen.querySelector('[data-action="compare"]').focus();
+    },
+    png() { exportCard('png'); },
+    pdf() { exportCard('pdf'); },
+    'copy-record'() { copy(record(),'劇本'); },
+    'download-record'() {
+      const url = URL.createObjectURL(new Blob(['\ufeff',record()],{type:'text/plain;charset=utf-8'}));
+      download(url,C.fileName(state.student)+'.txt'); setTimeout(() => URL.revokeObjectURL(url),30000);
+    },
+    close:closeDialog,
+    restart() { confirmReset('restart',1); },
+    'change-student'() { confirmReset('change-student',1); },
+    clear() { confirmReset('clear',1); },
+    'confirm-1'() { confirmReset(confirmAction,2); },
+    'confirm-2'() {
+      closeDialog(); state = null; compare = false; exportSerial++;
+      imageUrls.forEach(url => URL.revokeObjectURL(url)); imageUrls = [];
+      save();
+      if (confirmAction !== 'clear') { actions.start(); }
+      else { atHome = true; render(true); notify('已清除目前的學習紀錄。'); }
+    },
+    backup() { if (state) copy(JSON.stringify(state,null,2),'進度備份'); },
+    restore() {
+      openDialog('還原進度備份',field('backup','貼上由本遊戲複製的進度備份','')+'<p class="error" id="restore-error" role="alert"></p>'+row(btn('載入備份','load-backup')));
+    },
+    'load-backup'() {
+      try {
+        const data = C.migrate(JSON.parse($('f-backup').value));
+        if (!C.validSave(data)) throw new Error('invalid');
+        if (state && !window.confirm('載入此備份會取代目前在這部裝置上的紀錄。繼續嗎？')) return;
+        state = data;
+        closeDialog(); navigate(state.page);
+      } catch { $('restore-error').textContent = '無法讀取這份備份，請貼上完整的遊戲進度資料。'; }
+    }
+  };
+  document.addEventListener('click', e => {
+    const target = e.target.closest('button');
+    if (!target) return;
+    if(target.dataset.ink){
+      const el=screen.querySelector('textarea'),d=activeFields(),word=target.dataset.ink.replaceAll('……','□');
+      const only=!C.hasText(el.value)||!!d.chipsOnly?.[el.name]||(el.selectionStart===0&&el.selectionEnd===el.value.length);
+      el.setRangeText(word,el.selectionStart,el.selectionEnd,'end');
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      (d.chipsOnly??={})[el.name]=only;save();el.focus();return;
+    }
+    if(state?.page==='register'&&!state.resume){
+      const d=state.student,{mode,remove}=target.dataset;
+      if(mode){
+        if(mode===d.mode)return;
+        if((d.name||d.number||d.group||d.members?.some(Boolean))&&!confirm('切換模式會清空已填的名冊，只保留班別。確定切換？'))return;
+        state.student={mode,className:d.className,...(mode==='group'?{group:'',members:Array(4).fill('')}:{name:'',number:''})};
+        save();render();return;
+      }
+      if(remove!==undefined&&d.members.length>2){d.members.splice(+remove,1);save();render();return;}
+    }
+
+    if(state?.page==='ai'){
+      const {step,editline,verdict,reason,undo}=target.dataset;
+      if(step)return switchStudy(+step);
+      if(editline!==undefined)return showEditor(+editline);
+      if(undo!==undefined){
+        if(confirm('還原這一稿？目前修訂稿會先備份。'))updateText(state.revisionHistory[+undo]);
+        return;
+      }
+      if(verdict!==undefined||reason!==undefined){
+        if(verdict!==undefined){
+          const choice=verdicts[+verdict];
+          if(choice!==state.verdict){
+            state.reasonCache??={};
+            if(state.verdict)state.reasonCache[state.verdict]=state.reason;
+            state.verdict=choice;state.reason=state.reasonCache[choice]||'';
+          }
+        }else state.reason=reasons()[+reason];
+        state.decision=decisionText();save();
+        if(reason!==undefined&&state.reason!==reasons().at(-1))return switchStudy(3);
+        $('decision-panel').innerHTML=decisionPanel();$('reason-next').innerHTML=reasonNext();
+        $('form-error').textContent='';
+        if($('f-ownReason'))$('f-ownReason').focus();
+        return;
+      }
+    }
+
+    if(target.dataset.move){
+      const [i,by]=target.dataset.move.split(',').map(Number);
+      if(!by&&!confirm('刪除這一段？原稿會備份。'))return;
+      updateText(review.change(currentText(),i,by));segments();return;
+    }
+
+    if(target.dataset.restore!==undefined){
+      if(confirm('還原這一稿？目前作品會先備份。'))commit(activeFields().backups[+target.dataset.restore]);
+      return;
+    }
+
+    if(state?.page==='preview'&&!$('editing')?.hidden&&['segments','cast','meta'].includes(target.dataset.action))render();
+    if (target.dataset.action && Object.hasOwn(actions,target.dataset.action)) actions[target.dataset.action]();
+    else if (target.dataset.answer !== undefined) quizAnswer(target);
+    else if (target.dataset.scene !== undefined) selectScene(Number(target.dataset.scene));
+    else if(target.dataset.option) option(target.dataset.option);
+
+  });
+  screen.addEventListener('submit', e => {
+    e.preventDefault();
+    if (e.target.id === 'registration') actions.register();
+  });
+  screen.addEventListener('focusout', e => {
+    if (e.target.id !== 'f-number' || state?.page !== 'register') return;
+    const formatted = C.normalizeStudent(state.student).number;
+    if (formatted) { e.target.value = formatted; state.student.number = formatted; save(); }
+  });
+  screen.addEventListener('input', e => {
+    if (!state || !e.target.name) return;
+    if(state.page==='write'&&$('form-error'))$('form-error').textContent='';
+    const {name,value} = e.target;
+    if (state.page === 'register') {
+      const d=state.student;
+      if(name.startsWith('member'))d.members[+name.slice(6)]=value;
+      else if(name==='groupChoice'){d.custom=value==='other';d.group=d.custom?'':value;save();render();return;}
+      else d[name]=value;
+
+      $('student-preview').textContent = studentLabel() || '選擇班別後填寫姓名和學號';
+    } else if (state.page === 'write') {
+      const d=activeFields();if(d.chipsOnly?.[name]&&value.replace(/[\s\p{P}]/gu,'')!==d[name].replace(/[\s\p{P}]/gu,''))d.chipsOnly[name]=false;d[name]=value;d.dirty=true;$('live').innerHTML=manuscript(script(d));
+    }else if(state.page==='choose'){activeFields()[name]=value;}
+    else if(state.page==='preview'&&name==='draft'){
+      state.draft=value;review.update(activeFields(),value);
+    }else if(state.page==='ai'){
+      if(name.startsWith('part')){
+        paragraphs[Number(name.slice(4))]=value;
+        state.revision=paragraphs.join('');
+        e.target.style.height='auto';e.target.style.height=(e.target.scrollHeight+6)+'px';
+      }else if(['advice','revision','ownReason'].includes(name)){
+        state[name]=value;
+        if(name==='ownReason')state.decision=decisionText();
+      }
+    }
+
+    save();
+  });
+  $('home-link').addEventListener('click', e => { e.preventDefault(); actions.pause(); });
+  $('sound').addEventListener('click', () => {
+    if (!state) soundPreference = !soundPreference;
+    else state.sound = !state.sound;
+    if (state) save();
+    sound();
+    const enabled = state?.sound ?? soundPreference;
+    $('sound').textContent = enabled ? '音效開' : '音效關';
+    $('sound').setAttribute('aria-pressed',String(enabled));
+  });
+  $('manage').addEventListener('click', () => openDialog('進度管理','<p>進度會儲存在這部裝置。你可複製備份，或貼上備份還原進度。</p>'+
+    row(state ? btn('複製進度備份','backup')+ ' '+btn('重新開始','restart','quiet')+' '+btn('更換學生','change-student','quiet')+' '+btn('清除本機學習紀錄','clear','danger') : '',
+      btn('還原進度備份','restore','quiet'))));
+
+  render();
+})();
+
+
+
+
+
