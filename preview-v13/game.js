@@ -28,17 +28,119 @@
   let state = null, atHome = true, toastTimer, audio, confirmAction, imageUrls = [];
   let exportSerial = 0;
   let lastChoice = -1, feedback = '', compare = false, soundPreference = false;
-  try {
-    const data = C.migrate(JSON.parse(localStorage.getItem(KEY)));
-    if (C.validSave(data)) state = data;
-  } catch { $('storage').hidden = false; }
-  function save() {
-    try {
-      if (state) localStorage.setItem(KEY, JSON.stringify(state));
-      else localStorage.removeItem(KEY);
-      $('storage').hidden = true;
-    } catch { $('storage').hidden = false; }
+  // Compare the full last acknowledged bytes, including legacy saves without metadata.
+  let base, serial=0, problem='', dirty=false, verified=false;
+  const storage=$('storage');
+  function warn(message){
+    verified=false;
+    if($('saved134')) $('saved134').hidden=true;
+    if(message!==problem) notify(message);
+    if(atHome&&screen.querySelector('.resume134'))screen.querySelector('.resume134').outerHTML=summary134();
+    problem=message;
+    storage.hidden=false;
+    storage.innerHTML=escape(message)+' 請保留本頁，先備份。備份含個人資料，切勿貼到 Gemini。'+
+      row(state?btn('複製本頁備份','backup'):'',btn('重試保存','retry134','quiet'),btn('讀取裝置進度','load134','quiet'));
   }
+  function failed(error){
+    warn(error.name==='QuotaExceededError'?'裝置空間不足，未能保存。':'未能核實存檔，請檢查瀏覽器儲存權限。');
+    return false;
+  }
+  function conflict(){
+    warn('另一分頁的進度有變，本頁不會覆寫它。');
+    return false;
+  }
+  function decode(raw){
+    const data=C.migrate(JSON.parse(raw));
+    if(data?.schema!==3)throw Error('schema');
+    if(!C.validSave(data))throw Error('invalid');
+    return data;
+  }
+  try{
+    base=localStorage.getItem(KEY);
+    if(base!==null)state=decode(base);
+    verified=!!state;
+  }catch(error){base=undefined;failed(error)}
+  function checkExternal(){
+    try{
+      if(base!==undefined&&localStorage.getItem(KEY)!==base)conflict();
+    }catch(error){failed(error)}
+  }
+  window.addEventListener('storage',e=>{if(e.key===KEY||e.key===null)checkExternal()});
+  window.addEventListener('pageshow',checkExternal);
+  window.addEventListener('focus',checkExternal);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkExternal()});
+  // Older engines without Web Locks: a readwrite transaction on an empty
+  // object store orders callbacks across tabs. No student data goes into it.
+  function legacyLock(write){
+    return new Promise((resolve,reject)=>{
+      const request=indexedDB.open(KEY+'-mutex',1);
+      request.onupgradeneeded=()=>request.result.createObjectStore('mutex');
+      request.onerror=()=>reject(request.error);
+      request.onsuccess=()=>{
+        const db=request.result;
+        try{
+          const tx=db.transaction('mutex','readwrite');
+          tx.onabort=()=>reject(tx.error||Error('lock'));
+          tx.objectStore('mutex').get(0).onsuccess=()=>resolve(write());
+        }catch(error){reject(error)}
+        finally{db.close()}
+      };
+    }).catch(failed);
+  }
+  function save(clear=false){
+    const ticket=++serial;
+    dirty=true;verified=false;
+    if($('saved134'))$('saved134').hidden=true;
+    function write(){
+      if(ticket!==serial)return false;
+      try{
+        const current=localStorage.getItem(KEY);
+        if(base===undefined&&current===null)base=null;
+        if(current!==base)return conflict();
+        if(!state&&!clear)return false;
+        const stamp={id:crypto.getRandomValues(new Uint32Array(4)).join('-'),time:Date.now()};
+        const raw=clear?null:JSON.stringify({...state,checkpoint134:stamp});
+        if(clear)localStorage.removeItem(KEY);
+        else localStorage.setItem(KEY,raw);
+        const stored=localStorage.getItem(KEY);
+        if(stored!==raw){if(stored===current)return failed(Error('write'));return conflict()}
+        base=raw;
+        if(!clear)state.checkpoint134=stamp;
+        dirty=false;verified=!clear;problem='';storage.hidden=true;
+        if($('saved134'))$('saved134').hidden=clear;
+        if(atHome&&!clear&&screen.querySelector('.resume134'))screen.querySelector('.resume134').outerHTML=summary134();
+        return true;
+      }catch(error){return failed(error)}
+    }
+    // Serialize the read / compare / write / verify block across same-origin tabs.
+    try{
+      if(navigator.locks)return navigator.locks.request(KEY,write).catch(failed);
+      return legacyLock(write);
+    }catch(error){return Promise.resolve(failed(error))}
+  }
+  function summary134(){
+    if(!state)return '';
+    const d=state.student,t=state.checkpoint134?.time;
+    const owner=d.mode==='group'?'小組 '+d.group:'個人 '+(d.name||'尚未登記');
+    const step=state.page==='ai'?'智慧書房 · '+[state.advice?'已記錄回覆':'取得 AI 建議','判斷建議','修訂劇本'][stageNo()-1]:levels[pageLevel[state.page]];
+    return '<div class="resume134">'+escape([owner,state.draft.split('\n')[0],step].filter(Boolean).join(' · '))+
+      '<br><small>'+(verified?(Number.isFinite(t)?'最近保存 '+escape(new Date(t).toLocaleString('zh-HK')):'已讀取舊存檔'):'本頁進度尚待核實')+'</small></div>';
+  }
+  async function gemini134(){
+    const link=$('fallback134');
+    link.hidden=true;
+    // Reserve a tab during the tap. No external navigation until the lock completes.
+    let tab;
+    try{tab=window.open('about:blank','_blank');if(tab)tab.opener=null}catch{}
+    if(!await save()){
+      tab?.close();storage.scrollIntoView({block:'center'});return;
+    }
+    try{if(tab&&!tab.closed){tab.location.replace('https://gemini.google.com/');return}}catch{tab?.close()}
+    link.hidden=false;
+    link.scrollIntoView({block:'nearest'});
+  }
+
+
   function notify(message) {
     clearTimeout(toastTimer);
     $('status').textContent = message;
@@ -66,7 +168,9 @@
       <p class="eyebrow">第四幕創作任務</p><h1>晏子出使楚國<span>我是金牌編劇</span></h1>
       <p>楚王再次刁難晏子，他會怎樣應對？從舞台提示到機智對白，親手寫出屬於你的第四幕。</p>
       <small>約 20 分鐘（不設時限） · 三個關卡</small>${state?.page==='ai'?'<p>已完成劇本初稿，AI 修訂尚未完成。</p>':state?.page==='output'?'<p>已完成 AI 修訂及全部學習活動。</p>':''}
-      ${row(state ? btn('繼續上次進度','continue') : btn('開始遊戲','start'), state ? btn('重新開始','restart','quiet') : '')}
+      ${summary134()}
+      ${row(state ? btn('繼續創作','continue') : btn('開始遊戲','start'), state ? btn('開始新的挑戰','restart','quiet') : '')}
+      <details class="tip134"><summary>使用 iPad？開始前請留意</summary>建議使用 Safari 開啟遊戲，方便稍後使用 Gemini 及返回劇本。如果你正在使用掃碼器，請先轉到 Safari，再開始挑戰。${row(btn('複製遊戲網址','url134','quiet'))}</details>
       </div></section>
       <section class="home-path" aria-label="三個關卡">${[
         ['我是小導演','選出最合適的舞台提示。','導'],
@@ -456,7 +560,9 @@
     const left='<section class="scene palace-qi"><div class="bookplate"><small>第四幕</small><strong>'+escape(parts[0])+'</strong><span>'+escape(parts[1])+'　·　'+escape(parts[2])+'</span></div><div aria-hidden="true" class="standing character-2 confident"></div>'+speech('晏子',[guide])+'</section>';
     let body='',main='';
     if(step===1){
-      body='<div class="send">'+btn('複製 AI 指令','prompt')+'<a class="button quiet" href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer">前往 Gemini ↗</a></div>'+
+      body='<div class="send">'+btn('複製審稿指令','prompt')+btn('前往 Gemini ↗','gemini134','quiet')+'</div>'+
+        '<div class="tip134"><small id="saved134" '+(verified?'':'hidden')+'>劇本已保存於此裝置。</small><div hidden id="fallback134">未能開新分頁。請保留本頁，在 Safari 另開分頁輸入 gemini.google.com。</div>取得 Gemini 的建議後，請複製完整回覆，再返回原來的遊戲分頁。'+
+        '<details><summary>找不到原來的遊戲？</summary>查看 Safari 分頁，或在同一瀏覽器及儲存環境重開原網址，按「繼續創作」。重新掃碼或轉用其他瀏覽器未必讀到進度。轉換前請用「進度管理」複製備份，到新環境還原。</details></div>'+
         '<details><summary>查看完整 AI 指令</summary>'+pre(C.prompt(state.draft,state.student))+'</details>'+
         '<p class="privacy">若 AI 代寫答案，請先理解建議，再自行修改，切勿照抄。送出前，請核對指令中沒有'+(team()?'任何組員姓名、組別、':'姓名、')+'班別、學號或其他個人資料。</p>'+
         (state.rc2Backup?'<details><summary>舊版初稿及修訂備份 · 請核對建議是否仍適用</summary>'+pre(Object.values(state.rc2Backup).join('\n\n'))+'</details>':'')+field('advice','Gemini 完整回覆',''+state.advice,'複製 Gemini 的完整回覆，貼到下方，看看 AI 建議你怎樣改善劇本。')+'<small>劇本初稿已完成，AI 修訂尚未完成。</small>';
@@ -726,7 +832,7 @@
     confirmAction = action;
     const label = {restart:'重新開始？','change-student':'更換學生？',clear:'清除本機學習紀錄？'}[action];
     openDialog(step === 1 ? label : '再次確認',
-      '<p>'+ (step === 1 ? '重新開始或切換模式會移除目前的名冊、進度、劇本和徽章。可先複製備份，貼到私人備忘錄儲存。' : '確定移除本機紀錄？此操作完成後無法復原。')+'</p>'+
+      '<p>'+ (step === 1 ? '重新開始或切換模式會移除目前的名冊、進度、劇本和徽章。可先複製備份，只可在教師批准的私人位置暫存。' : '確定移除本機紀錄？此操作完成後無法復原。')+'</p>'+
       row(step===1?btn('先複製進度備份','backup','quiet'):'',btn(step === 1 ? '繼續確認' : '確定移除',step === 1 ? 'confirm-1' : 'confirm-2','danger')));
   }
   const actions = {
@@ -747,8 +853,8 @@
       delete state.resume;
       navigate(resume);
     },
-    continue() { navigate(state.page); },
-    pause() { save(); atHome = true; render(true); },
+    continue() { checkExternal();if(problem&&!dirty){storage.scrollIntoView();return}atHome=false;if(!problem&&JSON.stringify(state)!==base)save();render(true); },
+    pause() { if(state&&dirty&&!problem)save(); atHome = true; render(true); },
     director() { navigate('director'); },
     mission() { navigate('mission'); },
     reward2() { navigate('reward2'); },
@@ -802,7 +908,13 @@
     },
 
     next:advanceQuiz,
-    prompt() { copy(C.prompt(state.draft,state.student),'AI 指令'); },
+    gemini134,
+    url134(){copy(new URL('.',location.href).href,'遊戲網址')},
+    retry134(){if(state)save();else location.reload()},
+    load134(){
+      if(!state||confirm('讀取裝置進度會離開本頁，未保存的內容會遺失。已備份本頁並繼續嗎？'))location.reload();
+    },
+    prompt() { copy(C.prompt(state.draft,state.student),'審稿指令'); },
     'toggle-full'(){showEditor('all')},
     'finish-edit'(){save();showEditor(-1)},
     'study-back'(){switchStudy(Math.max(1,stageNo()-1))},
@@ -862,10 +974,11 @@
     'change-student'() { confirmReset('change-student',1); },
     clear() { confirmReset('clear',1); },
     'confirm-1'() { confirmReset(confirmAction,2); },
-    'confirm-2'() {
+    async 'confirm-2'() {
+      if(confirmAction==='clear'&&!await save(true)){closeDialog();storage.scrollIntoView();return}
+      if(confirmAction!=='clear'){checkExternal();if(problem){closeDialog();storage.scrollIntoView();return}}
       closeDialog(); state = null; compare = false; exportSerial++;
       imageUrls.forEach(url => URL.revokeObjectURL(url)); imageUrls = [];
-      save();
       if (confirmAction !== 'clear') { actions.start(); }
       else { atHome = true; render(true); notify('已清除目前的學習紀錄。'); }
     },
@@ -875,7 +988,8 @@
     },
     'load-backup'() {
       try {
-        const data = C.migrate(JSON.parse($('f-backup').value));
+        checkExternal();if(problem){closeDialog();storage.scrollIntoView();return}
+        const data = decode($('f-backup').value);
         if (!C.validSave(data)) throw new Error('invalid');
         if (state && !window.confirm('載入此備份會取代目前在這部裝置上的紀錄。繼續嗎？')) return;
         state = data;
@@ -1008,7 +1122,7 @@
     $('sound').textContent = enabled ? '音效開' : '音效關';
     $('sound').setAttribute('aria-pressed',String(enabled));
   });
-  $('manage').addEventListener('click', () => openDialog('進度管理','<p>進度會儲存在這部裝置。你可複製備份，或貼上備份還原進度。</p>'+
+  $('manage').addEventListener('click', () => openDialog('進度管理','<p>備份含登記資料，只可貼到本遊戲還原。請勿傳送給他人或 Gemini，用後複製普通文字取代剪貼簿內容。</p>'+
     row(state ? btn('複製進度備份','backup')+ ' '+btn('重新開始','restart','quiet')+' '+btn('更換學生','change-student','quiet')+' '+btn('清除本機學習紀錄','clear','danger') : '',
       btn('還原進度備份','restore','quiet'))));
 
