@@ -4,16 +4,32 @@
   const KEY = 'yanzi-gold-v1.3.0';
   const previousKey='yanzi-gold-v1';
   let incompatible=false;
-  function archiveNotice(){
+  function homeHelp(){
     let previous=false;
     try{previous=localStorage.getItem(previousKey)!==null}catch{}
-    if(!previous&&!incompatible)return '';
-    return '<details class="tip134" '+(incompatible?'open':'')+'><summary>'+
-      (incompatible?'本版存檔無法讀取，已保留原文':'已保留舊版作品，可下載備份')+
-      '</summary>舊版選項式作品不能轉成新版自主創作。備份含個人資料，請私下保管，勿貼到 Gemini。'+
+    const link=(id,label,icon,open=false)=>
+      '<button type="button" aria-controls="'+id+'" aria-expanded="'+open+'">'+
+      '<svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+icon+'</svg>'+label+'</button>';
+    const ipad=link('ipad-help','iPad 使用指引','<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M11.5 18.5h1"/>');
+    const archive=previous||incompatible?link('archive-help',incompatible?'本版存檔無法讀取，已保留原文':'舊版作品備份',
+      '<rect x="2" y="4" width="20" height="5" rx="1.5"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9M10 13h4"/>',incompatible):'';
+    return '<div class="home-help"><div class="help-links">'+ipad+archive+'</div>'+
+      '<div id="ipad-help" hidden>建議使用 Safari 開啟遊戲，方便稍後使用 Gemini 及返回劇本。如果你正在使用掃碼器，請先轉到 Safari，再開始挑戰。'+
+      row(btn('複製遊戲網址','url134','quiet'))+'</div>'+
+      (archive?'<div id="archive-help" '+(incompatible?'':'hidden')+'>舊版選項式作品不能轉成新版自主創作。備份含個人資料，請私下保管，勿貼到 Gemini。'+
       row(previous?btn('下載舊版原始備份','previousSave','quiet'):'',
-          incompatible?btn('下載本版原始備份','invalidSave','quiet'):'')+'</details>';
+          incompatible?btn('下載本版原始備份','invalidSave','quiet'):'')+'</div>':'')+'</div>';
   }
+  document.addEventListener('click',event=>{
+    const link=event.target.closest('.help-links button');
+    if(!link)return;
+    const open=link.getAttribute('aria-expanded')!=='true';
+    for(const item of link.parentElement.children){
+      const active=open&&item===link;
+      item.setAttribute('aria-expanded',String(active));
+      $(item.getAttribute('aria-controls')).hidden=!active;
+    }
+  });
   function rawBackup(key){
     try{
       const raw=localStorage.getItem(key);
@@ -196,9 +212,9 @@
       <p class="eyebrow">第四幕創作任務</p><h1>晏子出使楚國<span>我是金牌編劇</span></h1>
       <p>楚王再次刁難晏子，他會怎樣應對？從舞台提示到機智對白，親手寫出屬於你的第四幕。</p>
       <small>約 20 分鐘（不設時限） · 三個關卡</small>${state?.page==='ai'?'<p>已完成劇本初稿，AI 修訂尚未完成。</p>':state?.page==='output'?'<p>已完成 AI 修訂及全部學習活動。</p>':''}
-      ${summary134()}${archiveNotice()}
+      ${summary134()}
       ${incompatible?'':row(state ? btn('繼續創作','continue') : btn('開始遊戲','start'), state ? btn('開始新的挑戰','restart','quiet') : '')}
-      <details class="tip134"><summary>使用 iPad？開始前請留意</summary>建議使用 Safari 開啟遊戲，方便稍後使用 Gemini 及返回劇本。如果你正在使用掃碼器，請先轉到 Safari，再開始挑戰。${row(btn('複製遊戲網址','url134','quiet'))}</details>
+      ${homeHelp()}
       </div></section>
       <section class="home-path" aria-label="三個關卡">${[
         ['我是小導演','選出最合適的舞台提示。','導'],

@@ -345,4 +345,11 @@ body:has(.study) #status{bottom:auto;top:76px;right:auto;left:16px;pointer-event
 #saved134:not([hidden]){display:block;color:#19564d;font-weight:bold}
 #storage:not([hidden]){position:sticky;top:0;z-index:30;background:#fff6d8;color:#763713;padding:.7rem;max-height:45vh;overflow:auto}
 #fallback134{font-weight:bold;color:#84341e}
-.hero:has(.tip134){height:auto}
+
+.hero .home-help{width:min(100%,23rem,43%);margin-top:.4rem;color:#fff4d6;font-size:1rem;line-height:1.55;overflow-wrap:anywhere;text-shadow:0 1px 4px #10251d}
+.home-help .help-links,.hero .home-help .actions{display:flex;flex-wrap:wrap;column-gap:1.25rem;margin:0}
+.hero .home-help button{display:inline-flex;align-items:center;gap:.36rem;min-height:44px;max-width:100%;padding:.35rem 0;background:none;border:0;box-shadow:none;color:#ffe4aa;text-shadow:inherit;font:inherit;text-decoration:underline;text-underline-offset:.26em;text-decoration-thickness:1px;transform:none}
+.hero .home-help button:hover,.hero .home-help button[aria-expanded=true]{color:#fff9eb}
+.hero .home-help button:focus-visible{outline:2px solid #ffe4aa;outline-offset:2px}
+.hero .home-help svg{flex:none}
+@media(max-width:760px){.hero .home-help{width:min(100%,23rem)}}
